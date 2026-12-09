@@ -705,6 +705,19 @@ fn take_screenshot(app: &mut App) -> Task<Message> {
 
 /// Once a second: forget what is old and flush what is pending.
 fn tick(app: &mut App) -> Task<Message> {
+    // A recording ends by itself at its limit, or when the capture is gone.
+    if app.dictation == crate::state::Dictation::Recording {
+        let over = app
+            .dictation_started
+            .is_some_and(|started| started.elapsed() >= crate::dictation::LIMIT);
+        let gone = app
+            .recorder
+            .as_mut()
+            .is_none_or(|recorder| !recorder.running());
+        if over || gone {
+            return crate::dictation::finish(app);
+        }
+    }
     if app
         .notice
         .as_ref()
@@ -793,6 +806,27 @@ fn handle(app: &mut App, message: Message) -> Task<Message> {
         }
         Message::Open(key) => open(app, key, true),
         Message::MoveSelection(steps) => move_list(app, steps),
+        Message::Dictate => crate::dictation::toggle(app),
+        Message::Dictated(result) => {
+            app.dictation = crate::state::Dictation::Idle;
+            match *result {
+                Ok(text) => {
+                    if let Some(at) = app.dictation_target.take() {
+                        if crate::dictation::add_to_draft(app, &at, &text) {
+                            app.focus = Focus::Composer;
+                            app.say("Dictation added. Read it over, then press Enter to send.");
+                        } else {
+                            app.say("The dictated text would make the message too long; shorten the draft or record again.");
+                        }
+                    }
+                }
+                Err(error) => {
+                    app.dictation_target = None;
+                    app.say(error);
+                }
+            }
+            Task::none()
+        }
         Message::LatestOpen(index) => crate::latest::open(app, index),
         Message::LatestDismiss(index) => {
             crate::latest::take(app, index);

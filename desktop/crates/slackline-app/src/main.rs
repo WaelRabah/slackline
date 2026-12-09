@@ -2,6 +2,7 @@
 
 mod alerts;
 mod backend;
+mod dictation;
 mod latest;
 pub mod message;
 mod message_view;

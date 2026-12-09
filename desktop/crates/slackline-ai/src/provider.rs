@@ -24,9 +24,9 @@ pub const MAX_RESPONSE_BYTES: usize = 1 << 20;
 
 /// A chat-completions provider.
 pub struct Provider {
-    http: reqwest::Client,
-    base_url: String,
-    api_key: String,
+    pub(crate) http: reqwest::Client,
+    pub(crate) base_url: String,
+    pub(crate) api_key: String,
     pub model: String,
 }
 
@@ -290,7 +290,10 @@ impl Provider {
     }
 }
 
-async fn read_bounded(response: reqwest::Response, limit: usize) -> Result<Vec<u8>, AiError> {
+pub(crate) async fn read_bounded(
+    response: reqwest::Response,
+    limit: usize,
+) -> Result<Vec<u8>, AiError> {
     use futures_util::StreamExt;
     let mut stream = response.bytes_stream();
     let mut body = Vec::new();
@@ -328,72 +331,10 @@ struct Message {
 
 #[cfg(test)]
 mod tests {
+    use super::testing::serve;
     use super::*;
     use slackline_config::AiSettings;
     use slackline_secrets::SecretString;
-    use tokio::io::{AsyncReadExt, AsyncWriteExt};
-
-    /// A canned answer: status, headers, body.
-    type Canned = (u16, Vec<(&'static str, String)>, String);
-
-    /// Answers each connection with the next entry, and records the requests.
-    async fn serve(
-        responses: Vec<Canned>,
-    ) -> (String, std::sync::Arc<std::sync::Mutex<Vec<String>>>) {
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let address = format!(
-            "http://127.0.0.1:{}/v1",
-            listener.local_addr().unwrap().port()
-        );
-        let requests = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
-        let seen = std::sync::Arc::clone(&requests);
-        tokio::spawn(async move {
-            for (status, headers, body) in responses {
-                let Ok((mut stream, _)) = listener.accept().await else {
-                    return;
-                };
-                let mut bytes = Vec::new();
-                let mut buffer = [0u8; 8192];
-                // Read the headers, then the body length they announce.
-                let content_length = loop {
-                    let read = stream.read(&mut buffer).await.unwrap_or(0);
-                    if read == 0 {
-                        break 0;
-                    }
-                    bytes.extend_from_slice(&buffer[..read]);
-                    let text = String::from_utf8_lossy(&bytes).to_string();
-                    if let Some(head) = text.split("\r\n\r\n").next()
-                        && let Some(length) = head.to_lowercase().split("content-length: ").nth(1)
-                    {
-                        if let Ok(length) = length.trim().parse::<usize>() {
-                            break length;
-                        }
-                    }
-                };
-                while bytes.len() < content_length + 4 {
-                    let read = stream.read(&mut buffer).await.unwrap_or(0);
-                    if read == 0 {
-                        break;
-                    }
-                    bytes.extend_from_slice(&buffer[..read]);
-                }
-                seen.lock()
-                    .unwrap()
-                    .push(String::from_utf8_lossy(&bytes).to_string());
-                let mut head = format!(
-                    "HTTP/1.1 {status} X\r\nContent-Length: {}\r\nConnection: close\r\n",
-                    body.len()
-                );
-                for (name, value) in headers {
-                    head.push_str(&format!("{name}: {value}\r\n"));
-                }
-                head.push_str("\r\n");
-                let _ = stream.write_all(head.as_bytes()).await;
-                let _ = stream.write_all(body.as_bytes()).await;
-            }
-        });
-        (address, requests)
-    }
 
     fn answer(text: &str) -> String {
         serde_json::json!({"choices": [{"message": {"role": "assistant", "content": text}, "finish_reason": "stop"}]}).to_string()
@@ -530,5 +471,73 @@ mod tests {
             Provider::from_settings(&settings),
             Err(AiError::Settings(_))
         ));
+    }
+}
+
+/// A provider that answers from a list, for the tests of this crate.
+#[cfg(test)]
+pub(crate) mod testing {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    /// A canned answer: status, headers, body.
+    pub type Canned = (u16, Vec<(&'static str, String)>, String);
+
+    /// Answers each connection with the next entry, and records the requests.
+    pub async fn serve(
+        responses: Vec<Canned>,
+    ) -> (String, std::sync::Arc<std::sync::Mutex<Vec<String>>>) {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = format!(
+            "http://127.0.0.1:{}/v1",
+            listener.local_addr().unwrap().port()
+        );
+        let requests = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let seen = std::sync::Arc::clone(&requests);
+        tokio::spawn(async move {
+            for (status, headers, body) in responses {
+                let Ok((mut stream, _)) = listener.accept().await else {
+                    return;
+                };
+                let mut bytes = Vec::new();
+                let mut buffer = [0u8; 8192];
+                // Read the headers, then the body length they announce.
+                let content_length = loop {
+                    let read = stream.read(&mut buffer).await.unwrap_or(0);
+                    if read == 0 {
+                        break 0;
+                    }
+                    bytes.extend_from_slice(&buffer[..read]);
+                    let text = String::from_utf8_lossy(&bytes).to_string();
+                    if let Some(head) = text.split("\r\n\r\n").next()
+                        && let Some(length) = head.to_lowercase().split("content-length: ").nth(1)
+                    {
+                        if let Ok(length) = length.trim().parse::<usize>() {
+                            break length;
+                        }
+                    }
+                };
+                while bytes.len() < content_length + 4 {
+                    let read = stream.read(&mut buffer).await.unwrap_or(0);
+                    if read == 0 {
+                        break;
+                    }
+                    bytes.extend_from_slice(&buffer[..read]);
+                }
+                seen.lock()
+                    .unwrap()
+                    .push(String::from_utf8_lossy(&bytes).to_string());
+                let mut head = format!(
+                    "HTTP/1.1 {status} X\r\nContent-Length: {}\r\nConnection: close\r\n",
+                    body.len()
+                );
+                for (name, value) in headers {
+                    head.push_str(&format!("{name}: {value}\r\n"));
+                }
+                head.push_str("\r\n");
+                let _ = stream.write_all(head.as_bytes()).await;
+                let _ = stream.write_all(body.as_bytes()).await;
+            }
+        });
+        (address, requests)
     }
 }

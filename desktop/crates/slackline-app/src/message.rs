@@ -71,6 +71,9 @@ pub enum Message {
     PaletteMove(i32),
     PaletteChoose(usize),
 
+    /// Speech to text: start or finish a recording, and its text.
+    Dictate,
+    Dictated(Box<Result<String, String>>),
     /// The Latest feed.
     LatestOpen(usize),
     LatestDismiss(usize),

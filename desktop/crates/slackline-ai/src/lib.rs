@@ -14,6 +14,7 @@
 pub mod assistant;
 pub mod provider;
 pub mod summaries;
+pub mod transcribe;
 pub mod transcript;
 
 pub use provider::{Answer, ChatRequest, Provider, Tool, ToolCall, Turn};
@@ -51,6 +52,12 @@ pub enum AiError {
     UnknownTool,
     #[error("this run read more conversation text than its limit allows")]
     OverBudget,
+    #[error("the recording is empty or too large to transcribe")]
+    NoAudio,
+    #[error("no speech was recognised")]
+    NoSpeech,
+    #[error("the transcript is longer than a message can be")]
+    TranscriptTooLong,
 }
 
 /// Reads the user's answer out of a model reply.

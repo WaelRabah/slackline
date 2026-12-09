@@ -1,7 +1,7 @@
 //! What each subcommand does.
 
 use std::collections::HashMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Command as Process, Stdio};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -84,8 +84,18 @@ pub enum DaemonAction {
 
 #[derive(Subcommand)]
 pub enum AuthAction {
-    /// Paste a Slack web session and save it in the Keychain
-    Login,
+    /// Sign in to Slack in a browser window and save the session in the Keychain
+    Login {
+        /// Paste a session instead of opening a browser
+        #[arg(long)]
+        manual: bool,
+        /// The browser to open, by its executable: Chrome, Chromium, Brave or Edge
+        #[arg(long)]
+        browser: Option<PathBuf>,
+        /// The workspace to sign in to, by name
+        #[arg(long)]
+        workspace: Option<String>,
+    },
     /// Check the saved session
     Check,
     /// Forget the saved session
@@ -206,13 +216,21 @@ async fn daemon_start(socket: Option<&Path>) -> Result<(), Failure> {
 
 pub async fn auth(action: AuthAction) -> Result<(), Failure> {
     match action {
-        AuthAction::Login => {
-            println!(
-                "Paste the xoxc token and the d cookie from the same signed-in Slack browser session."
-            );
-            let token = rpassword::prompt_password("Slack xoxc token: ")?;
-            let cookie = rpassword::prompt_password("Slack d cookie value: ")?;
-            let session = Session::new(token.trim(), cookie.trim())?;
+        AuthAction::Login {
+            manual,
+            browser,
+            workspace,
+        } => {
+            let session = if manual {
+                println!(
+                    "Paste the xoxc token and the d cookie from the same signed-in Slack browser session."
+                );
+                let token = rpassword::prompt_password("Slack xoxc token: ")?;
+                let cookie = rpassword::prompt_password("Slack d cookie value: ")?;
+                Session::new(token.trim(), cookie.trim())?
+            } else {
+                browser_login(browser, workspace).await?
+            };
             let team = save_login(session).await?;
             println!("Signed in to {team}. Start the daemon with: slackline-desktop daemon start");
             Ok(())
@@ -239,6 +257,38 @@ pub async fn auth(action: AuthAction) -> Result<(), Failure> {
             Ok(())
         }
     }
+}
+
+/// Signs in through a browser window with a profile of its own, which closes
+/// once a session is captured.
+async fn browser_login(
+    browser: Option<PathBuf>,
+    workspace: Option<String>,
+) -> Result<Session, Failure> {
+    let workspace = workspace.unwrap_or_default();
+    // The workspace is checked before a window opens.
+    slackline_signin::sign_in_url(&workspace)?;
+    println!(
+        "Opening a browser window for Slack. Sign in there and open your workspace: \
+         the window closes on its own.{}",
+        if !workspace.is_empty() {
+            ""
+        } else {
+            " For one workspace: auth login --workspace NAME."
+        }
+    );
+    println!("To paste a session instead: slackline-desktop auth login --manual");
+    tokio::task::spawn_blocking(move || {
+        slackline_signin::capture(&slackline_signin::Options {
+            browser,
+            workspace,
+            ..slackline_signin::Options::default()
+        })
+        .map(|captured| captured.session)
+    })
+    .await
+    .map_err(|_| Failure("the sign-in was interrupted".to_string()))?
+    .map_err(Failure::from)
 }
 
 fn titled(team: &str, team_id: &str) -> String {

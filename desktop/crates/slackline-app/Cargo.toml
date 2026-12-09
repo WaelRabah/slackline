@@ -19,6 +19,7 @@ iced = { version = "0.14", features = ["image", "svg", "tokio", "advanced", "laz
 image = { version = "0.25", default-features = false, features = ["png"] }
 serde.workspace = true
 serde_json.workspace = true
+slackline-ai.workspace = true
 slackline-config.workspace = true
 slackline-core.workspace = true
 slackline-daemon.workspace = true

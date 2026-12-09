@@ -509,7 +509,7 @@ fn signed_out<'a>(app: &'a App, error: &str) -> Element<'a, Message> {
             text(error.to_string())
                 .size(size::BODY)
                 .color(palette.danger),
-            text("Run this in a terminal, then open Slackline again:")
+            text("Run this in a terminal. It opens a browser to sign in to:")
                 .size(size::BODY)
                 .color(palette.muted),
             container(
@@ -519,6 +519,12 @@ fn signed_out<'a>(app: &'a App, error: &str) -> Element<'a, Message> {
             )
             .style(container_style(palette.raised))
             .padding([8.0, 12.0]),
+            text("To paste a session instead of using a browser: auth login --manual")
+                .size(size::SMALL)
+                .color(palette.muted),
+            text("The window needs the daemon, which starts with Slackline.")
+                .size(size::SMALL)
+                .color(palette.muted),
         ]
         .spacing(8)
         .max_width(460.0),
@@ -699,9 +705,9 @@ fn composer<'a>(app: &'a App) -> Element<'a, Message> {
         .on_submit(Message::Send)
         .size(size::BODY)
         .padding([8.0, 10.0]);
-    parts = parts.push(
-        container(mouse_area(input).on_press(Message::Focus(Focus::Composer))).style(move |_| {
-            container::Style {
+    let field: Element<'a, Message> =
+        container(mouse_area(input).on_press(Message::Focus(Focus::Composer)))
+            .style(move |_| container::Style {
                 border: Border {
                     color: edge,
                     width: 1.0,
@@ -709,9 +715,16 @@ fn composer<'a>(app: &'a App) -> Element<'a, Message> {
                 },
                 background: Some(iced::Background::Color(palette.raised)),
                 ..container::Style::default()
-            }
-        }),
-    );
+            })
+            .into();
+    let field = match position {
+        Some(_) => row![microphone(app), field]
+            .spacing(6)
+            .align_y(Alignment::Center)
+            .into(),
+        None => field,
+    };
+    parts = parts.push(field);
     container(parts)
         .padding(iced::Padding {
             top: 8.0,
@@ -720,6 +733,31 @@ fn composer<'a>(app: &'a App) -> Element<'a, Message> {
             left: 20.0,
         })
         .width(Length::Fill)
+        .into()
+}
+
+/// The composer's microphone: one press starts a recording, the next ends it.
+fn microphone<'a>(app: &'a App) -> Element<'a, Message> {
+    use crate::state::Dictation;
+    let palette = app.palette;
+    let (label, color) = match app.dictation {
+        Dictation::Idle => ("Record".to_string(), palette.muted),
+        Dictation::Transcribing => ("Writing it down…".to_string(), palette.muted),
+        Dictation::Recording => {
+            let seconds = app
+                .dictation_started
+                .map(|started| started.elapsed().as_secs())
+                .unwrap_or_default();
+            (
+                format!("Listening 0:{seconds:02}. Press to finish"),
+                palette.danger,
+            )
+        }
+    };
+    button(text(label).size(size::SMALL).color(color))
+        .padding([8.0, 10.0])
+        .style(crate::view::quiet_button(&palette))
+        .on_press(Message::Dictate)
         .into()
 }
 

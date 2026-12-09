@@ -62,6 +62,15 @@ pub enum LatestTarget {
     CatchUp,
 }
 
+/// Where a speech-to-text recording stands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Dictation {
+    #[default]
+    Idle,
+    Recording,
+    Transcribing,
+}
+
 /// What the message pane shows besides a conversation.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum Destination {
@@ -312,6 +321,12 @@ pub struct App {
     pub latest_path: Option<std::path::PathBuf>,
     /// The message an entry of the feed opened, highlighted where it is drawn.
     pub attend: Option<String>,
+    /// The microphone capture for speech to text.
+    pub dictation: Dictation,
+    pub dictation_started: Option<Instant>,
+    /// The draft a recording is made for.
+    pub dictation_target: Option<Position>,
+    pub recorder: Option<crate::dictation::Recorder>,
     /// The startup screenshot was taken.
     pub shot_taken: bool,
 }
@@ -359,6 +374,10 @@ impl App {
             latest_unseen: 0,
             latest_path: None,
             attend: None,
+            dictation: Dictation::Idle,
+            dictation_started: None,
+            dictation_target: None,
+            recorder: None,
             shot_taken: false,
         }
     }
