@@ -118,16 +118,19 @@ pub fn banner(app: &App, item: &Item) {
 }
 
 /// Alerts for a live item that needs the user.
-pub fn incoming(app: &App, item: &Item) {
+/// Returns whether a sound played.
+pub fn incoming(app: &App, item: &Item) -> bool {
     if !should_alert(app, item) {
-        return;
+        return false;
     }
-    if app.sounds {
+    let sounded = app.sounds;
+    if sounded {
         play_sound();
     }
     if app.notifications {
         banner(app, item);
     }
+    sounded
 }
 
 #[cfg(test)]
@@ -136,7 +139,7 @@ mod tests {
     use crate::state::{Options, SettingsForm};
     use slackline_core::{ItemKind, Relevance, RichText};
 
-    fn item(space: &str, relevance: Relevance, author: &str) -> Item {
+    pub(super) fn item(space: &str, relevance: Relevance, author: &str) -> Item {
         let account = slackline_core::AccountId::parse("slack:T1").unwrap();
         Item {
             key: slackline_core::Key::new(account.clone(), "1"),

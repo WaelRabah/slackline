@@ -106,6 +106,26 @@ pub enum ClientCall {
     Typing { space: Key },
     /// Threads the user follows, across conversations.
     Threads,
+    /// The summary already stored for a conversation or thread, if any.
+    Summary {
+        space: Key,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        thread: Option<String>,
+    },
+    /// Asks the model for a new summary of a conversation or thread and stores it.
+    Summarize {
+        space: Key,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        thread: Option<String>,
+    },
+    /// The most recent catch-up across unread conversations, if any.
+    CatchUp,
+    /// Asks the model for a new catch-up across unread conversations and stores it.
+    CatchUpRun,
+    /// Asks the model to sort each unread conversation by what it asks of the reader.
+    UnreadsRun,
+    /// Asks the assistant a question about the conversations.
+    Assistant { question: String },
     /// Asks the daemon to stop. It answers first, then closes every connection.
     Shutdown,
 }
@@ -289,6 +309,32 @@ impl Ack {
 }
 
 /// Answer to [`ClientCall::Threads`].
+/// Answers [`ClientCall::UnreadsRun`]: one block per unread conversation.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChannelSummaries {
+    pub channels: Vec<ChannelSummary>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChannelSummary {
+    pub space: Key,
+    /// `To reply`, `To do`, `Decisions and updates` or `FYI`.
+    pub bucket: String,
+    /// Markdown.
+    pub body: String,
+}
+
+/// Answers [`ClientCall::Assistant`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AssistantReply {
+    /// Markdown.
+    pub body: String,
+    /// The conversations that were read.
+    pub conversations: Vec<Key>,
+    /// The question ran out of reading before the model was satisfied.
+    pub partial: bool,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ThreadsPage {
     pub items: Vec<Item>,
@@ -350,6 +396,11 @@ pub enum Event {
     /// Something the user should know, shown once in the status line.
     Notice {
         message: String,
+    },
+    /// A catch-up across unread conversations has been written; `None` when the
+    /// attempt failed and the previous one, if any, stays.
+    CatchUpReady {
+        summary: Option<Summary>,
     },
     /// The daemon is stopping; clients reconnect on their own.
     Shutdown,
@@ -478,6 +529,20 @@ mod tests {
             },
             ClientCall::Typing { space: key.clone() },
             ClientCall::Threads,
+            ClientCall::Summary {
+                space: key.clone(),
+                thread: None,
+            },
+            ClientCall::Summarize {
+                space: key.clone(),
+                thread: Some("1700000000.1".into()),
+            },
+            ClientCall::CatchUp,
+            ClientCall::CatchUpRun,
+            ClientCall::UnreadsRun,
+            ClientCall::Assistant {
+                question: "what did we decide?".into(),
+            },
             ClientCall::Shutdown,
         ];
         for call in calls {
@@ -559,6 +624,7 @@ mod tests {
         round_trip(&connection);
 
         round_trip(&Event::SpacesReset);
+        round_trip(&Event::CatchUpReady { summary: None });
         round_trip(&Event::Shutdown);
         round_trip(&Event::ItemDeleted { key: item.key });
         round_trip(&Event::SpaceUpdated { space: space() });

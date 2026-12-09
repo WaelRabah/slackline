@@ -1,7 +1,7 @@
 //! `slackline-desktop`: runs the daemon and talks to it from the terminal.
 //!
 //! ```text
-//! slackline-desktop auth login           sign in with a Slack web session
+//! slackline-desktop auth login           sign in in a browser, or paste a web session
 //! slackline-desktop daemon start         keep Slack current in the background
 //! slackline-desktop ls                   list conversations
 //! slackline-desktop read C0123456789     read one
@@ -97,6 +97,7 @@ from_display!(
     slackline_logging::LoggingError,
     slackline_secrets::SecretsError,
     slackline_secrets::StoreError,
+    slackline_signin::SignInError,
     slackline_slack::SlackError,
     slackline_store::StoreError,
 );

@@ -11,7 +11,7 @@ use slackline_store::Position;
 
 use crate::message::Message;
 use crate::message_view::{self, Placement, container_style};
-use crate::state::{App, Filter, Focus, Overlay, Row};
+use crate::state::{App, Destination, Filter, Focus, Overlay, Row};
 use crate::theme::{Palette, layout, size};
 use crate::update::{MESSAGE_SCROLLER, THREAD_SCROLLER};
 
@@ -130,6 +130,26 @@ fn rail<'a>(app: &'a App) -> Element<'a, Message> {
             count,
             active,
             Message::Filter(filter),
+        ));
+    }
+    let new_in_feed = app.latest_unseen;
+    entries = entries.push(rail_entry(
+        app,
+        "Latest",
+        new_in_feed,
+        app.destination == Destination::Latest,
+        Message::Destination(Destination::Latest),
+    ));
+    for (label, destination) in [
+        ("Catch up", Destination::CatchUp),
+        ("Assistant", Destination::Assistant),
+    ] {
+        entries = entries.push(rail_entry(
+            app,
+            label,
+            0,
+            app.destination == destination,
+            Message::Destination(destination),
         ));
     }
     container(
@@ -331,6 +351,12 @@ fn space_row<'a>(app: &'a App, space: &slackline_core::Space) -> Element<'a, Mes
 
 /// The open conversation: its title, its messages and the composer.
 fn conversation<'a>(app: &'a App) -> Element<'a, Message> {
+    match app.destination {
+        Destination::Inbox => {}
+        Destination::Latest => return crate::latest::pane(app),
+        Destination::CatchUp => return crate::summary::catch_up_pane(app),
+        Destination::Assistant => return crate::summary::assistant_pane(app),
+    }
     let palette = app.palette;
     if let Some(error) = &app.error {
         return signed_out(app, error);
@@ -429,7 +455,11 @@ fn conversation<'a>(app: &'a App) -> Element<'a, Message> {
             Placement { first, selected },
         ))
         .on_press(Message::Focus(Focus::Messages));
-        let hover = palette.hover;
+        let hover = app
+            .attend
+            .as_deref()
+            .filter(|id| *id == item.key.id.as_str())
+            .map_or(palette.hover, |_| Palette::fade(palette.accent, 0.1));
         body = body.push(
             container(wrapped)
                 .width(Length::Fill)
@@ -479,7 +509,7 @@ fn signed_out<'a>(app: &'a App, error: &str) -> Element<'a, Message> {
             text(error.to_string())
                 .size(size::BODY)
                 .color(palette.danger),
-            text("Run this in a terminal, then open Slackline again:")
+            text("Run this in a terminal. It opens a browser to sign in to:")
                 .size(size::BODY)
                 .color(palette.muted),
             container(
@@ -489,6 +519,12 @@ fn signed_out<'a>(app: &'a App, error: &str) -> Element<'a, Message> {
             )
             .style(container_style(palette.raised))
             .padding([8.0, 12.0]),
+            text("To paste a session instead of using a browser: auth login --manual")
+                .size(size::SMALL)
+                .color(palette.muted),
+            text("The window needs the daemon, which starts with Slackline.")
+                .size(size::SMALL)
+                .color(palette.muted),
         ]
         .spacing(8)
         .max_width(460.0),
@@ -669,9 +705,9 @@ fn composer<'a>(app: &'a App) -> Element<'a, Message> {
         .on_submit(Message::Send)
         .size(size::BODY)
         .padding([8.0, 10.0]);
-    parts = parts.push(
-        container(mouse_area(input).on_press(Message::Focus(Focus::Composer))).style(move |_| {
-            container::Style {
+    let field: Element<'a, Message> =
+        container(mouse_area(input).on_press(Message::Focus(Focus::Composer)))
+            .style(move |_| container::Style {
                 border: Border {
                     color: edge,
                     width: 1.0,
@@ -679,9 +715,16 @@ fn composer<'a>(app: &'a App) -> Element<'a, Message> {
                 },
                 background: Some(iced::Background::Color(palette.raised)),
                 ..container::Style::default()
-            }
-        }),
-    );
+            })
+            .into();
+    let field = match position {
+        Some(_) => row![microphone(app), field]
+            .spacing(6)
+            .align_y(Alignment::Center)
+            .into(),
+        None => field,
+    };
+    parts = parts.push(field);
     container(parts)
         .padding(iced::Padding {
             top: 8.0,
@@ -693,8 +736,33 @@ fn composer<'a>(app: &'a App) -> Element<'a, Message> {
         .into()
 }
 
+/// The composer's microphone: one press starts a recording, the next ends it.
+fn microphone<'a>(app: &'a App) -> Element<'a, Message> {
+    use crate::state::Dictation;
+    let palette = app.palette;
+    let (label, color) = match app.dictation {
+        Dictation::Idle => ("Record".to_string(), palette.muted),
+        Dictation::Transcribing => ("Writing it down…".to_string(), palette.muted),
+        Dictation::Recording => {
+            let seconds = app
+                .dictation_started
+                .map(|started| started.elapsed().as_secs())
+                .unwrap_or_default();
+            (
+                format!("Listening 0:{seconds:02}. Press to finish"),
+                palette.danger,
+            )
+        }
+    };
+    button(text(label).size(size::SMALL).color(color))
+        .padding([8.0, 10.0])
+        .style(crate::view::quiet_button(&palette))
+        .on_press(Message::Dictate)
+        .into()
+}
+
 /// Columns and rows take a background without an extra container at the call site.
-trait Surfaced<'a> {
+pub(crate) trait Surfaced<'a> {
     fn surface(self, color: Color) -> Element<'a, Message>;
     fn bordered(self, color: Color, border: Color) -> Element<'a, Message>;
 }

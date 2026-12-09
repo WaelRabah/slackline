@@ -18,6 +18,8 @@ pub mod client;
 pub mod demo;
 mod dispatch;
 pub mod engine;
+mod intel;
+mod intel_tasks;
 mod live;
 mod pages;
 pub mod rpc;

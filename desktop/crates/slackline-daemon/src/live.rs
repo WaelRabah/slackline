@@ -324,6 +324,7 @@ impl Engine {
                 self.refresh_directory(&runtime).await;
             }
             self.refresh_activity(&runtime).await;
+            self.catch_up_if_due().await;
             cycle = cycle.wrapping_add(1);
             tokio::select! {
                 _ = tokio::time::sleep(ACTIVITY_POLL) => {}

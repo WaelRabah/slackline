@@ -320,6 +320,46 @@ impl Engine {
                 next_cursor: None,
             }),
 
+            ClientCall::Summary { space, thread } => {
+                let position = Position::new(space, thread);
+                ok(self.stored_summary(&position).await)
+            }
+            ClientCall::Summarize { space, thread } => {
+                let position = Position::new(space.clone(), thread);
+                let runtime = self.runtime_for(&space).await?;
+                let summary = self
+                    .summarize(&runtime, &position)
+                    .await
+                    .map_err(|reason| RpcError::new(RpcError::SOURCE_ERROR, reason))?;
+                self.push(Event::SummaryReady {
+                    space,
+                    thread: position.thread.clone(),
+                    summary: summary.clone(),
+                });
+                ok(Some(summary))
+            }
+            ClientCall::CatchUp => ok(self.stored_catch_up().await),
+            ClientCall::CatchUpRun => {
+                let summary = self
+                    .run_catch_up()
+                    .await
+                    .map_err(|reason| RpcError::new(RpcError::SOURCE_ERROR, reason))?;
+                ok(Some(summary))
+            }
+            ClientCall::UnreadsRun => {
+                let summaries = self
+                    .unread_summaries()
+                    .await
+                    .map_err(|reason| RpcError::new(RpcError::SOURCE_ERROR, reason))?;
+                ok(summaries)
+            }
+            ClientCall::Assistant { question } => {
+                let reply = self
+                    .ask(&question)
+                    .await
+                    .map_err(|reason| RpcError::new(RpcError::SOURCE_ERROR, reason))?;
+                ok(reply)
+            }
             ClientCall::Shutdown => {
                 self.begin_shutdown();
                 ok(Ack::YES)

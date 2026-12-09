@@ -7,19 +7,19 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 publish.workspace = true
+build = "build.rs"
 
 [[bin]]
 name = "slackline-app"
 path = "src/main.rs"
 
-build = "build.rs"
-
 [dependencies]
 chrono.workspace = true
-iced = { version = "0.14", features = ["image", "svg", "tokio", "advanced", "lazy"] }
+iced = { version = "0.14", features = ["image", "svg", "tokio", "advanced", "lazy", "markdown"] }
 image = { version = "0.25", default-features = false, features = ["png"] }
 serde.workspace = true
 serde_json.workspace = true
+slackline-ai.workspace = true
 slackline-config.workspace = true
 slackline-core.workspace = true
 slackline-daemon.workspace = true
