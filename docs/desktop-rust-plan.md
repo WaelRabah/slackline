@@ -370,13 +370,16 @@ Status: done, except what the list marks as later.
 - `slackline-cli` (`slackline-desktop`): `daemon run|start|stop|status`, `auth
   login|check|logout` (pasted session, saved in the Keychain), `ls`, `read`, `thread`,
   `send`, `find`, `search`, `mark`, `watch`.
-- Left for later phases: browser sign-in (Phase 3), the followed-threads feed
-  (Phase 3), and forwarding typing.
+- Left for later phases: the followed-threads feed, and forwarding typing.
 - Exit criterion met: with the CLI alone, a user can sign in, list conversations, read
   history and threads, send, and see live events; the automated tests do the same
   against an in-memory source.
 
 ### Phase 2 — Desktop client MVP
+
+Status: done, as `slackline-app-ui` turned out to be one crate, `slackline-app`, whose
+state and update functions are tested without a window. The bundle is built by
+`desktop/packaging/macos/bundle.sh`, and CI builds and verifies it on macOS 27.
 
 - `slackline-app-ui` view-model (pure, tested) + `slackline-app` iced shell.
 - List pane (sections, folds, recent filter, unread dots, typing markers), messages pane
@@ -387,6 +390,8 @@ Status: done, except what the list marks as later.
 - macOS `.app` bundle (unsigned, as today) built by a script; `--demo` for screenshots.
 
 ### Phase 3 — Parity features
+
+Status: done, with the limits listed after the list.
 
 - Reactions picker with fuzzy search; image previews and overlay viewer; link cards;
   file cards; sounds (`rodio`, Slack's `knock_brush.mp3` when Slack is installed);
@@ -401,6 +406,30 @@ Status: done, except what the list marks as later.
 - Dictation (`ffmpeg` capture + `/v1/audio/transcriptions`) when a transcription model
   is configured.
 - Desktop notifications with the batching policy.
+
+What is verified, and what is not:
+
+- Summaries, the catch-up and the assistant are tested end to end through the daemon
+  against a local service that answers like a chat-completions provider. No real
+  provider has been called.
+- Sign-in is tested with a real headless Chrome whose every request is answered inside
+  the test, so nothing reaches Slack. It has not been used to sign in to a real
+  workspace.
+- Dictation is built and its draft handling is tested. The recording and the
+  transcription have not been run: that needs a microphone and a real provider.
+- Nothing in this desktop client has been run against a real Slack workspace yet; the
+  Slack source is exercised against an in-memory source and recorders.
+
+Open, and known:
+
+- Threads that are followed do not yet arrive from the daemon (`Threads` answers an
+  empty page), and typing is not forwarded to Slack.
+- The window does not save its appearance and notification settings between runs; the
+  accent, sounds and AI settings are saved in the shared `config.toml`.
+- A few emoji whose sign also exists in text fonts (`coffee`, `raised_hands`) are drawn
+  in their text form in message bodies.
+- Sign-in is from the command line; the window shows the command when no workspace is
+  signed in, and the daemon reads the session when it starts.
 
 ### Phase 4 — Plugin host
 
@@ -453,7 +482,7 @@ Status: done, except what the list marks as later.
 | Risk | Mitigation |
 | --- | --- |
 | Slack internal session endpoints change | Mirror the Go client method for method; errors surface in the status bar; polling remains when live fails |
-| Browser cookie capture in Rust (the Go version uses chromedp) | Manual paste ships first; CDP-based capture is a Phase 3 item with a real headless-Chrome test |
+| Browser cookie capture in Rust (the Go version uses chromedp) | Done in Phase 3 through the browser's debugger over localhost, with a test on a real headless browser; pasting a session stays as the fallback |
 | iced rendering of long message lists | Virtualized list, image cache bounded in memory, rich text cached per message |
 | Plugins misbehave | Process isolation, protocol limits, per-plugin state, disable without restart |
 | `glab` not installed or unauthenticated | Plugin reports a clear prerequisite in Settings; nothing else is affected |
