@@ -1,0 +1,31 @@
+[package]
+name = "slackline-slack"
+description = "Slack web-session client: HTTP calls, live WebSocket, and translation to the core model"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+chrono.workspace = true
+emojis = "0.9"
+futures-util = { version = "0.3", default-features = false, features = ["std"] }
+reqwest = { version = "0.13", default-features = false, features = ["rustls", "http2", "json", "stream"] }
+serde.workspace = true
+serde_json.workspace = true
+slackline-core.workspace = true
+slackline-logging.workspace = true
+slackline-secrets.workspace = true
+thiserror.workspace = true
+tokio = { version = "1", features = ["sync", "time"] }
+tokio-tungstenite = { version = "0.30", default-features = false, features = ["rustls-tls-webpki-roots", "connect"] }
+
+[dev-dependencies]
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "io-util", "sync", "time"] }
+tokio-tungstenite = { version = "0.30", default-features = false, features = ["rustls-tls-webpki-roots", "connect", "handshake"] }
+wiremock = "0.6"
+
+[lints]
+workspace = true

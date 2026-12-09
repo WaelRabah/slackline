@@ -1,0 +1,24 @@
+//! The daemon.
+//!
+//! - [`source`]: what any source of work items provides.
+//! - [`SlackSource`]: Slack, through a signed-in web session.
+//! - [`Engine`]: keeps the store current and answers clients.
+//! - [`rpc`]: the socket clients connect to, and [`client::Client`] for using it.
+
+#![forbid(unsafe_code)]
+
+pub mod client;
+mod dispatch;
+pub mod engine;
+mod live;
+mod pages;
+pub mod rpc;
+pub mod slack_source;
+pub mod source;
+pub mod store_sync;
+
+pub use client::{Client, ClientError};
+pub use engine::{ACTIVITY_POLL, Engine, READ_DEBOUNCE};
+pub use slack_source::SlackSource;
+pub use source::{LiveEvent, Source, SourceError};
+pub use store_sync::{SharedStore, share, with_store};
