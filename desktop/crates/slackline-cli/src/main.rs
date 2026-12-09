@@ -28,7 +28,7 @@ use command::Command;
 #[derive(Parser)]
 #[command(
     name = "slackline-desktop",
-    version,
+    version = slackline_daemon::VERSION,
     about = "Slackline: one daemon for your Slack session, any number of clients"
 )]
 struct Cli {

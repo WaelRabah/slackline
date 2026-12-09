@@ -229,6 +229,10 @@ impl Source for Fake {
         Ok(sent)
     }
 
+    async fn fetch(&self, url: &str) -> Result<Vec<u8>, SourceError> {
+        Err(SourceError::Unavailable(format!("no file at {url}")))
+    }
+
     async fn mark_read(&self, position: &Position, item: &str) -> Result<(), SourceError> {
         self.inner
             .lock()

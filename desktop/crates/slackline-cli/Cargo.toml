@@ -12,6 +12,8 @@ publish.workspace = true
 name = "slackline-desktop"
 path = "src/main.rs"
 
+build = "build.rs"
+
 [dependencies]
 chrono.workspace = true
 clap.workspace = true

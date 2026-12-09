@@ -99,11 +99,13 @@ def verify_bundle(directory, tag):
     packages = {f"slackline_{version}_{system}_{arch}.{extension}"
                 for system, extensions in [("darwin", ("tar.gz", "pkg")), ("linux", ("tar.gz", "deb", "rpm"))]
                 for arch in ("amd64", "arm64") for extension in extensions}
-    expected = packages | {"install.sh"}
+    # The desktop window is built for Apple Silicon only.
+    desktop = {f"slackline-desktop_{version}_darwin_arm64.zip"}
+    expected = packages | desktop | {"install.sh"}
     try:
         files = {path.name for path in directory.iterdir()}
         if files != expected | {"checksums.txt"}:
-            raise ReleaseError("The release bundle must contain every installer, install.sh, and checksums.txt for the requested version")
+            raise ReleaseError("The release bundle must contain every installer, the desktop app, install.sh, and checksums.txt for the requested version")
         if any((directory / name).is_symlink() or not (directory / name).is_file() for name in files):
             raise ValueError()
         checksums = {}

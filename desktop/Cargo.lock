@@ -4673,7 +4673,21 @@ checksum = "0c790de23124f9ab44544d7ac05d60440adc586479ce501c1d6d7da3cd8c9cf5"
 name = "slackline-app"
 version = "0.1.0"
 dependencies = [
+ "chrono",
  "iced",
+ "image",
+ "serde",
+ "serde_json",
+ "slackline-config",
+ "slackline-core",
+ "slackline-daemon",
+ "slackline-logging",
+ "slackline-protocol",
+ "slackline-secrets",
+ "slackline-slack",
+ "slackline-store",
+ "tempfile",
+ "tokio",
 ]
 
 [[package]]

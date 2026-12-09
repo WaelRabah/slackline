@@ -9,12 +9,14 @@ pub mod ids;
 pub mod model;
 pub mod plugin;
 pub mod relevance;
+pub mod sniff;
 pub mod text;
 
 pub use ids::{AccountId, Key, SourceId};
 pub use model::*;
 pub use plugin::{Capability, PluginState, PluginStatus};
 pub use relevance::{RelevanceReason, Viewer, classify, decide};
+pub use sniff::sniff_image;
 pub use text::{Block, Mention, RichText, Span, Style, safe_link, truncate};
 
 /// Errors from malformed identifiers or values.

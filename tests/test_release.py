@@ -34,7 +34,7 @@ if args[:2] == ['release', 'create']:
     assert subprocess.run(['git','--git-dir',str(root/'remote.git'),'show-ref','--verify','refs/tags/'+tag],capture_output=True).returncode == 0
     assert '--draft' in args and '--verify-tag' in args
     assets = [pathlib.Path(a) for a in args if pathlib.Path(a).is_file()]
-    assert len(assets) == 12
+    assert len(assets) == 13
     published = root/'published'
     published.mkdir(exist_ok=True)
     for path in assets: shutil.copyfile(path,published/path.name)
@@ -114,7 +114,8 @@ class ReleaseTests(unittest.TestCase):
         for file in self.bundle.iterdir(): file.unlink()
         names = [f"slackline_{version}_{system}_{arch}.{extension}"
                  for system, extensions in [("darwin", ("tar.gz", "pkg")), ("linux", ("tar.gz", "deb", "rpm"))]
-                 for arch in ("amd64", "arm64") for extension in extensions] + ["install.sh"]
+                 for arch in ("amd64", "arm64") for extension in extensions]
+        names += [f"slackline-desktop_{version}_darwin_arm64.zip", "install.sh"]
         checksums = []
         for name in names:
             data = ("fixture bytes: " + name).encode()
@@ -195,6 +196,11 @@ class ReleaseTests(unittest.TestCase):
         self.assertEqual(self.commands(), [])
         self.make_bundle("0.3.0")
         (self.bundle / "slackline_0.3.0_darwin_arm64.pkg").unlink()
+        with self.assertRaises(release.ReleaseError): release.publish("0.3.0", self.bundle)
+        self.assertEqual(self.git("ls-remote", "--tags", "origin"), "")
+        # A release is not complete without the desktop app.
+        self.make_bundle("0.3.0")
+        (self.bundle / "slackline-desktop_0.3.0_darwin_arm64.zip").unlink()
         with self.assertRaises(release.ReleaseError): release.publish("0.3.0", self.bundle)
         self.assertEqual(self.git("ls-remote", "--tags", "origin"), "")
 

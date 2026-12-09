@@ -33,10 +33,12 @@ pub enum ClientError {
 
 type Pending = Arc<Mutex<HashMap<u64, oneshot::Sender<Response<Value>>>>>;
 
+/// One connection to the daemon. Clone it to make calls from several places.
+#[derive(Clone)]
 pub struct Client {
     outgoing: mpsc::Sender<String>,
     pending: Pending,
-    next_id: AtomicU64,
+    next_id: Arc<AtomicU64>,
     events: broadcast::Sender<Event>,
     closed: watch::Receiver<bool>,
 }
@@ -118,7 +120,7 @@ impl Client {
         Ok(Self {
             outgoing,
             pending,
-            next_id: AtomicU64::new(1),
+            next_id: Arc::new(AtomicU64::new(1)),
             events,
             closed: closed_rx,
         })

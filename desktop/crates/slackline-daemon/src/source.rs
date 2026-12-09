@@ -168,6 +168,9 @@ pub trait Source: Send + Sync {
         remove: bool,
     ) -> Result<Vec<Reaction>, SourceError>;
 
+    /// Downloads a file preview the source's own hosts serve, with its session.
+    async fn fetch(&self, url: &str) -> Result<Vec<u8>, SourceError>;
+
     /// Reports everything up to `item` as read.
     async fn mark_read(&self, position: &Position, item: &str) -> Result<(), SourceError>;
 

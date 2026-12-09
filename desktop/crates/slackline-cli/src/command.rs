@@ -133,15 +133,24 @@ async fn daemon_run(socket: Option<&Path>) -> Result<(), Failure> {
     let socket = socket_path(socket)?;
     slackline_logging::info(
         "app",
-        format!("daemon starting; log file {}", log.display()),
+        format!(
+            "daemon starting, version {}; log file {}",
+            slackline_daemon::VERSION,
+            log.display()
+        ),
     );
     let store = Store::open(&paths.database_file())?;
     let engine = Arc::new(Engine::new(share(store)));
     match session()? {
         Some(session) => match engine.add_source(Arc::new(SlackSource::new(session))).await {
-            Ok(account) => {
-                slackline_logging::info("app", format!("signed in to {}", account.label))
-            }
+            Ok(account) => slackline_logging::info(
+                "app",
+                format!(
+                    "signed in to {} (slackline-desktop {})",
+                    account.label,
+                    slackline_daemon::VERSION
+                ),
+            ),
             Err(error) => {
                 slackline_logging::error("app", format!("cannot sign in to Slack: {error}"))
             }
