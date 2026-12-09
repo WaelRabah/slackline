@@ -4670,6 +4670,22 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0c790de23124f9ab44544d7ac05d60440adc586479ce501c1d6d7da3cd8c9cf5"
 
 [[package]]
+name = "slackline-ai"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "futures-util",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "slackline-config",
+ "slackline-core",
+ "slackline-secrets",
+ "thiserror 2.0.21",
+ "tokio",
+]
+
+[[package]]
 name = "slackline-app"
 version = "0.1.0"
 dependencies = [
@@ -4737,9 +4753,11 @@ version = "0.1.0"
 dependencies = [
  "async-trait",
  "chrono",
+ "futures-util",
  "fuzzy-matcher",
  "serde",
  "serde_json",
+ "slackline-ai",
  "slackline-config",
  "slackline-core",
  "slackline-logging",

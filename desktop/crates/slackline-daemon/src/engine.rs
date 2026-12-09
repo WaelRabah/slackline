@@ -105,6 +105,8 @@ pub struct Engine {
     events: broadcast::Sender<Event>,
     stopping: watch::Sender<bool>,
     version: &'static str,
+    /// The shared `config.toml`, for the AI provider.
+    pub(super) config_path: Option<std::path::PathBuf>,
     read_debounce: Duration,
 }
 
@@ -120,6 +122,7 @@ impl Engine {
             events: broadcast::channel(EVENT_CAPACITY).0,
             stopping: watch::channel(false).0,
             version,
+            config_path: None,
             read_debounce: READ_DEBOUNCE,
         }
     }

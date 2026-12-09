@@ -18,6 +18,8 @@ slackline-protocol = { path = "crates/slackline-protocol" }
 slackline-secrets = { path = "crates/slackline-secrets" }
 slackline-daemon = { path = "crates/slackline-daemon" }
 slackline-cli = { path = "crates/slackline-cli" }
+slackline-ai = { path = "crates/slackline-ai" }
+reqwest = { version = "0.13", default-features = false, features = ["rustls", "http2", "json", "stream"] }
 slackline-slack = { path = "crates/slackline-slack" }
 slackline-store = { path = "crates/slackline-store" }
 

@@ -11,11 +11,13 @@ publish.workspace = true
 build = "build.rs"
 
 [dependencies]
+futures-util = { version = "0.3", default-features = false, features = ["std"] }
 async-trait = "0.1"
 chrono.workspace = true
 fuzzy-matcher = "0.3"
 serde.workspace = true
 serde_json.workspace = true
+slackline-ai.workspace = true
 slackline-config.workspace = true
 slackline-core.workspace = true
 slackline-logging.workspace = true

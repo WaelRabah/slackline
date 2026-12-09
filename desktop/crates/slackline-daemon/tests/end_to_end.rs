@@ -141,7 +141,9 @@ impl Source for Fake {
             .unwrap()
             .spaces
             .iter()
-            .map(|space| SpaceActivity::new(space.key.clone(), space.last_read, false))
+            .map(|space| {
+                SpaceActivity::new(space.key.clone(), space.last_read, space.unread.is_unread())
+            })
             .collect())
     }
 
@@ -928,4 +930,336 @@ async fn clients_reach_the_engine_over_the_socket() {
         .unwrap();
     // The socket file is left for the next daemon to replace.
     dir.close().unwrap();
+}
+
+/// A message written `minutes_ago` minutes ago, as the AI features require.
+fn recent(id: &str, space: &str, minutes_ago: i64, author: &str, body: RichText) -> Item {
+    let mut item = message(id, space, 0, author, body);
+    item.created = chrono::Utc::now() - chrono::Duration::minutes(minutes_ago);
+    item
+}
+
+/// A local time on a fixed day, for the schedule.
+fn local_time(hour: u32, minute: u32) -> chrono::DateTime<chrono::Local> {
+    use chrono::TimeZone;
+    chrono::Local
+        .from_local_datetime(
+            &chrono::NaiveDate::from_ymd_opt(2026, 12, 9)
+                .unwrap()
+                .and_hms_opt(hour, minute, 0)
+                .unwrap(),
+        )
+        .unwrap()
+}
+
+/// A chat-completions fixture: answers each request with the next canned reply.
+async fn provider_fixture(
+    answers: Vec<serde_json::Value>,
+) -> (String, Arc<std::sync::Mutex<Vec<serde_json::Value>>>) {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!(
+        "http://127.0.0.1:{}/v1",
+        listener.local_addr().unwrap().port()
+    );
+    let requests = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let seen = Arc::clone(&requests);
+    tokio::spawn(async move {
+        for answer in answers {
+            let Ok((mut stream, _)) = listener.accept().await else {
+                return;
+            };
+            let mut bytes = Vec::new();
+            let mut buffer = [0u8; 16_384];
+            let length = loop {
+                let read = stream.read(&mut buffer).await.unwrap_or(0);
+                if read == 0 {
+                    break 0;
+                }
+                bytes.extend_from_slice(&buffer[..read]);
+                let text = String::from_utf8_lossy(&bytes).to_string();
+                if let Some(head) = text.split("\r\n\r\n").next()
+                    && let Some(length) = head.to_lowercase().split("content-length: ").nth(1)
+                    && let Ok(length) = length
+                        .split("\r\n")
+                        .next()
+                        .unwrap_or("")
+                        .trim()
+                        .parse::<usize>()
+                {
+                    break length;
+                }
+            };
+            let head_end = String::from_utf8_lossy(&bytes)
+                .find("\r\n\r\n")
+                .map_or(0, |at| at + 4);
+            while bytes.len() < head_end + length {
+                let read = stream.read(&mut buffer).await.unwrap_or(0);
+                if read == 0 {
+                    break;
+                }
+                bytes.extend_from_slice(&buffer[..read]);
+            }
+            let text = String::from_utf8_lossy(&bytes).to_string();
+            if let Some((_, body)) = text.split_once("\r\n\r\n") {
+                if let Ok(request) = serde_json::from_str::<serde_json::Value>(body) {
+                    seen.lock().unwrap().push(request);
+                }
+            }
+            let mut message = serde_json::Map::new();
+            message.insert("role".into(), serde_json::json!("assistant"));
+            if let Some(fields) = answer.as_object() {
+                message.extend(
+                    fields
+                        .iter()
+                        .map(|(name, value)| (name.clone(), value.clone())),
+                );
+            }
+            let body =
+                serde_json::json!({"choices": [{"message": message, "finish_reason": "stop"}]});
+            let body = serde_json::to_string(&body).unwrap();
+            let head = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                body.len()
+            );
+            let _ = stream.write_all(head.as_bytes()).await;
+            let _ = stream.write_all(body.as_bytes()).await;
+        }
+    });
+    (base, requests)
+}
+
+fn said(text: &str) -> serde_json::Value {
+    serde_json::json!({"content": text})
+}
+
+/// An engine whose AI provider is the fixture, through a settings file.
+async fn engine_with_ai(fake: Arc<Fake>, base: &str) -> (Arc<Engine>, tempfile::TempDir) {
+    let dir = tempfile::tempdir().unwrap();
+    let config = dir.path().join("config.toml");
+    std::fs::write(
+        &config,
+        format!(
+            "[ai]\nenabled = true\nbase_url = \"{base}\"\napi_key = \"sk-fixture-secret-123\"\nchat_model = \"chat\"\n"
+        ),
+    )
+    .unwrap();
+    let engine = Arc::new(
+        Engine::with_version(share(Store::open_memory().unwrap()), "test")
+            .with_config_path(config.into()),
+    );
+    engine
+        .add_source(Arc::clone(&fake) as Arc<dyn slackline_daemon::Source>)
+        .await
+        .unwrap();
+    // Conversations and names reach the store when the first directory listing does.
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    while engine
+        .read(|store| Ok(store.spaces_of(&account())?.len()))
+        .await
+        .unwrap_or(0)
+        < 3
+    {
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "the directory was not stored"
+        );
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    (engine, dir)
+}
+
+#[tokio::test]
+async fn a_summary_is_written_stored_and_announced() {
+    let fake = Fake::new();
+    for n in 1..=5 {
+        fake.inner().items.push(recent(
+            &format!("{n}.000000"),
+            "C1",
+            60 - n as i64,
+            "U9",
+            text(&format!("update number {n}")),
+        ));
+    }
+    let (base, requests) = provider_fixture(vec![said("## What's happening\nFive updates.")]).await;
+    let (engine, _dir) = engine_with_ai(Arc::clone(&fake), &base).await;
+    let mut events = engine.subscribe();
+    let c1 = Key::new(account(), "C1");
+    let none: Option<slackline_core::Summary> = answer(
+        &engine,
+        ClientCall::Summary {
+            space: c1.clone(),
+            thread: None,
+        },
+    )
+    .await;
+    assert!(none.is_none());
+
+    let summary: slackline_core::Summary = answer(
+        &engine,
+        ClientCall::Summarize {
+            space: c1.clone(),
+            thread: None,
+        },
+    )
+    .await;
+    assert_eq!(summary.body, "## What's happening\nFive updates.");
+    assert!(!summary.partial);
+    assert!(summary.through.is_some());
+    let event = expect_event(&mut events, |event| {
+        matches!(event, Event::SummaryReady { .. })
+    })
+    .await;
+    assert!(
+        matches!(event, Event::SummaryReady { summary: announced, .. } if announced == summary)
+    );
+
+    let stored: Option<slackline_core::Summary> = answer(
+        &engine,
+        ClientCall::Summary {
+            space: c1,
+            thread: None,
+        },
+    )
+    .await;
+    assert_eq!(stored.as_ref(), Some(&summary));
+
+    // The transcript sent to the model names the conversation and cites each update.
+    let sent = requests.lock().unwrap()[0].clone();
+    let prompt = sent["messages"][1]["content"].as_str().unwrap();
+    assert!(prompt.contains("Transcript of #C1"), "{prompt}");
+    assert!(prompt.contains("U9: update number 3"), "{prompt}");
+    assert!(
+        !prompt.contains("Me: "),
+        "the viewer's own messages are left out"
+    );
+}
+
+#[tokio::test]
+async fn summaries_explain_when_ai_is_off() {
+    let fake = Fake::new();
+    fake.inner()
+        .items
+        .push(message("1.000000", "C1", 1, "U9", text("hello")));
+    let engine = Arc::new(Engine::with_version(
+        share(Store::open_memory().unwrap()),
+        "test",
+    ));
+    engine
+        .add_source(Arc::clone(&fake) as Arc<dyn slackline_daemon::Source>)
+        .await
+        .unwrap();
+    let error = engine
+        .handle(ClientCall::Summarize {
+            space: Key::new(account(), "C1"),
+            thread: None,
+        })
+        .await
+        .unwrap_err();
+    assert!(
+        error.message.contains("AI is switched off"),
+        "{}",
+        error.message
+    );
+}
+
+#[tokio::test]
+async fn the_catch_up_reads_unread_conversations_once_a_day() {
+    let fake = Fake::new();
+    fake.inner().items.push(recent(
+        "1.000000",
+        "C1",
+        30,
+        "U9",
+        text("did the deploy finish?"),
+    ));
+    fake.inner().items.push(recent(
+        "2.000000",
+        "D1",
+        20,
+        "U9",
+        text("please review my change"),
+    ));
+    let mut spaces = fake.inner().spaces.clone();
+    for space in &mut spaces {
+        if space.key.id == "C1" || space.key.id == "D1" {
+            space.unread = slackline_core::Unread::at_least(1);
+            space.last_read = Some(chrono::Utc::now() - chrono::Duration::hours(1));
+        }
+    }
+    fake.inner().spaces = spaces;
+    let (base, requests) = provider_fixture(vec![
+        said("## What you missed\n- #C1: a deploy"),
+        said("second"),
+    ])
+    .await;
+    let (engine, _dir) = engine_with_ai(Arc::clone(&fake), &base).await;
+    let none: Option<slackline_core::Summary> = answer(&engine, ClientCall::CatchUp).await;
+    assert!(none.is_none());
+
+    // Before the hour, nothing is written by the schedule.
+    let morning = local_time(9, 0);
+    engine.catch_up_if_due_at(morning).await;
+    let still_none: Option<slackline_core::Summary> = answer(&engine, ClientCall::CatchUp).await;
+    assert!(still_none.is_none());
+
+    let afternoon = local_time(11, 30);
+    engine.catch_up_if_due_at(afternoon).await;
+    let stored: Option<slackline_core::Summary> = answer(&engine, ClientCall::CatchUp).await;
+    assert_eq!(
+        stored.as_ref().map(|summary| summary.body.as_str()),
+        Some("## What you missed\n- #C1: a deploy")
+    );
+
+    // The same day asks the provider once, however often the schedule runs.
+    let evening = local_time(18, 0);
+    engine.catch_up_if_due_at(evening).await;
+    assert_eq!(requests.lock().unwrap().len(), 1);
+    let prompt = requests.lock().unwrap()[0]["messages"][1]["content"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert!(prompt.contains("== Conversation: #C1 =="), "{prompt}");
+    assert!(prompt.contains("== Conversation: Alice"), "{prompt}");
+}
+
+#[tokio::test]
+async fn the_assistant_reads_conversations_through_tools() {
+    let fake = Fake::new();
+    fake.inner().items.push(recent(
+        "1.000000",
+        "C1",
+        10,
+        "U9",
+        text("the release is on friday"),
+    ));
+    let list = serde_json::json!({"content": null, "tool_calls": [{"id": "call_1", "type": "function", "function": {"name": "get_messages", "arguments": r#"{"conversation":"C1"}"#}}]});
+    let (base, requests) = provider_fixture(vec![list, said("The release is on Friday.")]).await;
+    let (engine, _dir) = engine_with_ai(Arc::clone(&fake), &base).await;
+    let reply: slackline_protocol::AssistantReply = answer(
+        &engine,
+        ClientCall::Assistant {
+            question: "when is the release?".into(),
+        },
+    )
+    .await;
+    assert_eq!(reply.body, "The release is on Friday.");
+    assert_eq!(reply.conversations, vec![Key::new(account(), "C1")]);
+    assert!(!reply.partial);
+    {
+        let requests = requests.lock().unwrap();
+        assert_eq!(requests.len(), 2);
+        // The second request carries the tool's result back to the model.
+        let returned = requests[1]["messages"][3]["content"].as_str().unwrap();
+        assert!(
+            returned.contains("U9: the release is on friday"),
+            "{returned}"
+        );
+    }
+    let too_long: Result<serde_json::Value, _> = engine
+        .handle(ClientCall::Assistant {
+            question: "x".repeat(1_001),
+        })
+        .await;
+    assert!(too_long.is_err());
 }

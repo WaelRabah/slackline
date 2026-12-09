@@ -140,7 +140,7 @@ async fn daemon_run(socket: Option<&Path>) -> Result<(), Failure> {
         ),
     );
     let store = Store::open(&paths.database_file())?;
-    let engine = Arc::new(Engine::new(share(store)));
+    let engine = Arc::new(Engine::new(share(store)).with_config_path(paths.config_file().into()));
     match session()? {
         Some(session) => match engine.add_source(Arc::new(SlackSource::new(session))).await {
             Ok(account) => slackline_logging::info(

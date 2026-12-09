@@ -7,12 +7,11 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 publish.workspace = true
+build = "build.rs"
 
 [[bin]]
 name = "slackline-app"
 path = "src/main.rs"
-
-build = "build.rs"
 
 [dependencies]
 chrono.workspace = true

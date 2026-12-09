@@ -605,7 +605,7 @@ fn engine_event(app: &mut App, event: Event) -> Task<Message> {
             }
             Task::none()
         }
-        Event::PluginsChanged { .. } => Task::none(),
+        Event::PluginsChanged { .. } | Event::CatchUpReady { .. } => Task::none(),
     }
 }
 
