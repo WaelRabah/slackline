@@ -96,8 +96,9 @@ jobs:
             desktop/target
           key: desktop-${{ runner.os }}-${{ hashFiles('desktop/Cargo.lock') }}
           restore-keys: desktop-${{ runner.os }}-
+      # The script works from its own directory, so it needs an absolute destination.
       - name: Build and pack the app
-        run: desktop/packaging/macos/bundle.sh "0.0.0-ci" dist
+        run: desktop/packaging/macos/bundle.sh "0.0.0-ci" "$GITHUB_WORKSPACE/dist"
       - name: Verify the bundle
         run: |
           app=dist/Slackline.app

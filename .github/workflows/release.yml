@@ -200,7 +200,7 @@ jobs:
       - name: Build and pack the app
         env:
           RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
-        run: desktop/packaging/macos/bundle.sh "$RELEASE_VERSION" dist
+        run: desktop/packaging/macos/bundle.sh "$RELEASE_VERSION" "$GITHUB_WORKSPACE/dist"
       - name: Verify the bundle
         env:
           RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
