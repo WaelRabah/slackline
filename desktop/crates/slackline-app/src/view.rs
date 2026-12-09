@@ -332,6 +332,9 @@ fn space_row<'a>(app: &'a App, space: &slackline_core::Space) -> Element<'a, Mes
 /// The open conversation: its title, its messages and the composer.
 fn conversation<'a>(app: &'a App) -> Element<'a, Message> {
     let palette = app.palette;
+    if let Some(error) = &app.error {
+        return signed_out(app, error);
+    }
     let Some(space) = app.selection.as_ref().and_then(|key| app.space(key)) else {
         return empty_conversation(app);
     };
@@ -465,6 +468,37 @@ fn conversation<'a>(app: &'a App) -> Element<'a, Message> {
         .width(Length::Fill)
         .height(Length::Fill)
         .surface(palette.pane)
+}
+
+/// What is shown when no workspace is signed in: the reason, and the way forward.
+fn signed_out<'a>(app: &'a App, error: &str) -> Element<'a, Message> {
+    let palette = app.palette;
+    container(
+        column![
+            text("Not signed in").size(size::TITLE).color(palette.text),
+            text(error.to_string())
+                .size(size::BODY)
+                .color(palette.danger),
+            text("Run this in a terminal, then open Slackline again:")
+                .size(size::BODY)
+                .color(palette.muted),
+            container(
+                text("slackline-desktop auth login")
+                    .size(size::BODY)
+                    .font(app.fonts.code)
+            )
+            .style(container_style(palette.raised))
+            .padding([8.0, 12.0]),
+        ]
+        .spacing(8)
+        .max_width(460.0),
+    )
+    .width(Length::Fill)
+    .height(Length::Fill)
+    .center_x(Length::Fill)
+    .center_y(Length::Fill)
+    .style(container_style(palette.pane))
+    .into()
 }
 
 /// What is shown before any conversation is chosen.
@@ -613,6 +647,9 @@ fn composer<'a>(app: &'a App) -> Element<'a, Message> {
         })
         .unwrap_or_default();
     let mut parts = column!().spacing(4);
+    if let Some((notice, _)) = &app.notice {
+        parts = parts.push(text(notice.clone()).size(size::SMALL).color(palette.accent));
+    }
     if !typing.is_empty() {
         let names = if typing.len() == 1 {
             format!("{} is typing…", typing[0])

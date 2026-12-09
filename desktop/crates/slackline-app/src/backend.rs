@@ -1,8 +1,9 @@
 //! How the window reaches the engine: over the daemon's socket, or directly when it
 //! runs the offline demo.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::Duration;
 
 use slackline_daemon::{Client, Demo, Engine, share};
 use slackline_protocol::{ClientCall, Event, RpcError};
@@ -16,6 +17,8 @@ pub enum BackendError {
     Disconnected,
     /// The engine refused or could not complete the call.
     Rejected(RpcError),
+    /// No daemon is running and one could not be started.
+    Start(String),
 }
 
 impl std::fmt::Display for BackendError {
@@ -23,6 +26,7 @@ impl std::fmt::Display for BackendError {
         match self {
             Self::Disconnected => f.write_str("not connected to the daemon"),
             Self::Rejected(error) => f.write_str(&error.message),
+            Self::Start(reason) => f.write_str(reason),
         }
     }
 }
@@ -60,6 +64,9 @@ impl std::fmt::Debug for Backend {
 
 impl Backend {
     /// Connects to the daemon listening on `socket`, or starts the demo workspace.
+    ///
+    /// When no daemon is listening, the one shipped beside this window is started,
+    /// and the connection is retried while it comes up.
     pub async fn connect(socket: Option<PathBuf>, demo: bool) -> Result<Self, BackendError> {
         if demo {
             let engine = Arc::new(Engine::new(share(Store::open_memory().map_err(
@@ -71,22 +78,33 @@ impl Backend {
                 .await
                 .map_err(|error| BackendError::Rejected(RpcError::internal(error.to_string())))?;
             let script = std::sync::Arc::new(workspace.play());
-            Ok(Self::Demo {
+            return Ok(Self::Demo {
                 engine,
                 _script: script,
-            })
-        } else {
-            let path = match socket {
-                Some(path) => path,
-                None => slackline_config::Paths::discover()
-                    .map_err(|error| BackendError::Rejected(RpcError::internal(error.to_string())))?
-                    .socket_file(),
-            };
-            Client::connect(&path)
-                .await
-                .map_err(Into::into)
-                .map(Self::Socket)
+            });
         }
+        let path = match socket {
+            Some(path) => path,
+            None => slackline_config::Paths::discover()
+                .map_err(|error| BackendError::Rejected(RpcError::internal(error.to_string())))?
+                .socket_file(),
+        };
+        let first = Client::connect(&path).await;
+        let connected = match first {
+            Ok(client) => Some(client),
+            Err(error) => {
+                let reason = error.to_string();
+                if start_bundled_daemon(&path) {
+                    connect_again(&path, Duration::from_secs(10)).await
+                } else {
+                    slackline_logging::warn("app", format!("cannot reach the daemon: {reason}"));
+                    None
+                }
+            }
+        };
+        connected.map(Self::Socket).ok_or_else(|| {
+            BackendError::Start(format!("no daemon is listening on {}", path.display()))
+        })
     }
 
     /// Whether this window is serving the offline demo.
@@ -118,5 +136,66 @@ impl Backend {
             Self::Socket(client) => client.events(),
             Self::Demo { engine, .. } => engine.subscribe(),
         }
+    }
+}
+
+/// Starts the command line tool shipped beside this window, if there is one.
+///
+/// It runs as its own process group with no terminal, so closing this window
+/// leaves it keeping Slack current.
+fn start_bundled_daemon(socket: &Path) -> bool {
+    let Ok(exe) = std::env::current_exe() else {
+        return false;
+    };
+    let tool = exe.with_file_name("slackline-desktop");
+    if !tool.is_file() {
+        return false;
+    }
+    let mut command = std::process::Command::new(&tool);
+    command.args(["daemon", "run"]).arg("--socket").arg(socket);
+    command.stdin(std::process::Stdio::null());
+    command.stdout(std::process::Stdio::null());
+    command.stderr(std::process::Stdio::null());
+    // Its own process group: it outlives this window.
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        command.process_group(0);
+    }
+    match command.spawn() {
+        Ok(_) => {
+            slackline_logging::info("app", "started the bundled daemon");
+            true
+        }
+        Err(error) => {
+            slackline_logging::warn("app", format!("cannot start the bundled daemon: {error}"));
+            false
+        }
+    }
+}
+
+/// Tries the socket until a daemon answers or `wait` has passed.
+async fn connect_again(path: &Path, wait: Duration) -> Option<Client> {
+    let deadline = tokio::time::Instant::now() + wait;
+    loop {
+        if let Ok(client) = Client::connect(path).await {
+            return Some(client);
+        }
+        if tokio::time::Instant::now() >= deadline {
+            return None;
+        }
+        tokio::time::sleep(Duration::from_millis(400)).await;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn without_a_bundled_tool_nothing_is_started() {
+        // The test binary has no command line tool beside it.
+        let socket = std::env::temp_dir().join("slackline-missing.sock");
+        assert!(!start_bundled_daemon(&socket));
     }
 }

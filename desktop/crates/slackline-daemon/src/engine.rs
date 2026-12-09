@@ -110,7 +110,7 @@ pub struct Engine {
 
 impl Engine {
     pub fn new(store: SharedStore) -> Self {
-        Self::with_version(store, env!("CARGO_PKG_VERSION"))
+        Self::with_version(store, crate::VERSION)
     }
 
     pub fn with_version(store: SharedStore, version: &'static str) -> Self {

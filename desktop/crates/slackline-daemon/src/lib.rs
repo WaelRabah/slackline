@@ -7,6 +7,13 @@
 
 #![forbid(unsafe_code)]
 
+/// This build's version. The release pipeline sets `SLACKLINE_VERSION` when packaging;
+/// a local build reports the workspace version.
+pub const VERSION: &str = match option_env!("SLACKLINE_VERSION") {
+    Some(version) => version,
+    None => env!("CARGO_PKG_VERSION"),
+};
+
 pub mod client;
 pub mod demo;
 mod dispatch;

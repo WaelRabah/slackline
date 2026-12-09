@@ -8,6 +8,8 @@ license.workspace = true
 repository.workspace = true
 publish.workspace = true
 
+build = "build.rs"
+
 [dependencies]
 async-trait = "0.1"
 chrono.workspace = true

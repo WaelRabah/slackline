@@ -167,10 +167,65 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
+  desktop:
+    name: Desktop app (Apple Silicon)
+    needs: [prepare, checks]
+    # The image is macOS 27.0.1 (26A434), the oldest system the app runs on.
+    runs-on: xcode-27
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.prepare.outputs.sha }}
+      - name: Prepare Rust
+        run: |
+          if ! command -v cargo >/dev/null 2>&1 && [ ! -x "$HOME/.cargo/bin/cargo" ]; then
+            curl --proto '=https' --tlsv1.2 --silent --show-error --fail https://sh.rustup.rs \
+              | sh -s -- -y --profile minimal --default-toolchain stable
+          fi
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+      - name: Show the toolchain and the system
+        run: |
+          cargo --version
+          rustc --version
+          sw_vers
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            desktop/target
+          key: desktop-${{ runner.os }}-${{ hashFiles('desktop/Cargo.lock') }}
+          restore-keys: desktop-${{ runner.os }}-
+      - name: Build and pack the app
+        env:
+          RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
+        run: desktop/packaging/macos/bundle.sh "$RELEASE_VERSION" dist
+      - name: Verify the bundle
+        env:
+          RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
+          RELEASE_TAG: ${{ needs.prepare.outputs.tag }}
+        run: |
+          app=dist/Slackline.app
+          test "$(plutil -extract LSMinimumSystemVersion raw -o - "$app/Contents/Info.plist")" = "27.0.1"
+          test "$(plutil -extract CFBundleShortVersionString raw -o - "$app/Contents/Info.plist")" = "$RELEASE_VERSION"
+          # The binaries themselves must be built for the same oldest system.
+          for binary in slackline-app slackline-desktop; do
+            test "$(otool -l "$app/Contents/MacOS/$binary" | awk '/LC_BUILD_VERSION/{found=1} found && /minos/{print $2; exit}')" = "27.0.1"
+          done
+          test "$("$app/Contents/MacOS/slackline-desktop" --version)" = "slackline-desktop $RELEASE_TAG"
+          unzip -tq "dist/slackline-desktop_${RELEASE_VERSION}_darwin_arm64.zip" >/dev/null
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: desktop-packages
+          path: dist/*.zip
+          if-no-files-found: error
+          retention-days: 14
+
   collect:
     name: Assemble downloads and checksums
     timeout-minutes: 15
-    needs: [prepare, build, macos]
+    needs: [prepare, build, macos, desktop]
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -213,6 +268,7 @@ jobs:
             dist/*.deb
             dist/*.rpm
             dist/*.pkg
+            dist/*.zip
             dist/checksums.txt
             dist/install.sh
 
