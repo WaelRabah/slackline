@@ -11,7 +11,7 @@ use slackline_store::Position;
 
 use crate::message::Message;
 use crate::message_view::{self, Placement, container_style};
-use crate::state::{App, Filter, Focus, Overlay, Row};
+use crate::state::{App, Destination, Filter, Focus, Overlay, Row};
 use crate::theme::{Palette, layout, size};
 use crate::update::{MESSAGE_SCROLLER, THREAD_SCROLLER};
 
@@ -130,6 +130,26 @@ fn rail<'a>(app: &'a App) -> Element<'a, Message> {
             count,
             active,
             Message::Filter(filter),
+        ));
+    }
+    let new_in_feed = app.latest_unseen;
+    entries = entries.push(rail_entry(
+        app,
+        "Latest",
+        new_in_feed,
+        app.destination == Destination::Latest,
+        Message::Destination(Destination::Latest),
+    ));
+    for (label, destination) in [
+        ("Catch up", Destination::CatchUp),
+        ("Assistant", Destination::Assistant),
+    ] {
+        entries = entries.push(rail_entry(
+            app,
+            label,
+            0,
+            app.destination == destination,
+            Message::Destination(destination),
         ));
     }
     container(
@@ -331,6 +351,12 @@ fn space_row<'a>(app: &'a App, space: &slackline_core::Space) -> Element<'a, Mes
 
 /// The open conversation: its title, its messages and the composer.
 fn conversation<'a>(app: &'a App) -> Element<'a, Message> {
+    match app.destination {
+        Destination::Inbox => {}
+        Destination::Latest => return crate::latest::pane(app),
+        Destination::CatchUp => return crate::summary::catch_up_pane(app),
+        Destination::Assistant => return crate::summary::assistant_pane(app),
+    }
     let palette = app.palette;
     if let Some(error) = &app.error {
         return signed_out(app, error);
@@ -429,7 +455,11 @@ fn conversation<'a>(app: &'a App) -> Element<'a, Message> {
             Placement { first, selected },
         ))
         .on_press(Message::Focus(Focus::Messages));
-        let hover = palette.hover;
+        let hover = app
+            .attend
+            .as_deref()
+            .filter(|id| *id == item.key.id.as_str())
+            .map_or(palette.hover, |_| Palette::fade(palette.accent, 0.1));
         body = body.push(
             container(wrapped)
                 .width(Length::Fill)
@@ -694,7 +724,7 @@ fn composer<'a>(app: &'a App) -> Element<'a, Message> {
 }
 
 /// Columns and rows take a background without an extra container at the call site.
-trait Surfaced<'a> {
+pub(crate) trait Surfaced<'a> {
     fn surface(self, color: Color) -> Element<'a, Message>;
     fn bordered(self, color: Color, border: Color) -> Element<'a, Message>;
 }

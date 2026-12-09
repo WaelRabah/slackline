@@ -32,6 +32,77 @@ pub enum Filter {
     Unread,
 }
 
+/// One entry of the Latest feed: a message that alerted, or a summary that finished.
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct LatestEntry {
+    /// Unique per entry, so the same message is not listed twice.
+    pub key: String,
+    pub at: chrono::DateTime<chrono::Utc>,
+    /// `Message` or `Summary`.
+    pub kind: String,
+    /// What brought the entry in, for example `Incoming message`.
+    pub source: String,
+    /// Whether a sound played for it.
+    pub sound: bool,
+    pub label: String,
+    pub text: String,
+    pub target: LatestTarget,
+}
+
+/// What opening an entry of the Latest feed shows.
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub enum LatestTarget {
+    Message {
+        space: Key,
+        id: String,
+        /// The thread the message is a reply to.
+        thread: Option<String>,
+    },
+    Summary(Position),
+    CatchUp,
+}
+
+/// What the message pane shows besides a conversation.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Destination {
+    #[default]
+    Inbox,
+    CatchUp,
+    Assistant,
+    Latest,
+}
+
+/// The catch-up view: the day's summary and each unread conversation's block.
+#[derive(Debug, Clone, Default)]
+pub struct CatchUpView {
+    pub summary: Option<Summary>,
+    pub running: bool,
+    pub error: Option<String>,
+    /// One block per unread conversation, with its text parsed for drawing.
+    pub channels: Vec<ChannelBlock>,
+    /// The catch-up's text, parsed for drawing.
+    pub items: Vec<iced::widget::markdown::Item>,
+}
+
+#[derive(Debug, Clone)]
+pub struct ChannelBlock {
+    pub space: Key,
+    /// `To reply`, `To do`, `Decisions and updates` or `FYI`.
+    pub bucket: String,
+    pub items: Vec<iced::widget::markdown::Item>,
+}
+
+/// The assistant view.
+#[derive(Debug, Clone, Default)]
+pub struct AssistantView {
+    pub question: String,
+    pub answer: Option<slackline_protocol::AssistantReply>,
+    /// The answer as widgets borrow it.
+    pub items: Vec<iced::widget::markdown::Item>,
+    pub error: Option<String>,
+    pub thinking: bool,
+}
+
 /// What covers the window on top of the panes.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Overlay {
@@ -61,6 +132,10 @@ pub enum Stage {
     Image,
     Thread,
     Unread,
+    Summary,
+    CatchUp,
+    Assistant,
+    Latest,
 }
 
 /// How the window was started.
@@ -150,9 +225,15 @@ pub struct Conversation {
     pub loading: bool,
     pub error: Option<String>,
     pub summary: Option<Summary>,
+    /// The summary as widgets borrow it: parsed when the text arrives.
+    pub summary_items: Vec<iced::widget::markdown::Item>,
+    /// The opening lines of the summary, for the folded card.
+    pub summary_opening: String,
     pub summarizing: bool,
     /// The newest item already reported as read.
     pub marked: Option<String>,
+    /// Whether the stored summary was asked for.
+    pub summary_loaded: bool,
 }
 
 impl Conversation {
@@ -218,6 +299,19 @@ pub struct App {
     pub draft_dirty: Option<Instant>,
     pub load_failed: Option<String>,
     pub settings: SettingsForm,
+    pub destination: Destination,
+    pub catch_up: CatchUpView,
+    pub assistant: AssistantView,
+    /// Whether a conversation's summary card shows its whole text.
+    pub summary_expanded: bool,
+    /// The messages that alerted and the summaries that finished, newest first.
+    pub latest: Vec<LatestEntry>,
+    /// Entries that arrived while the feed was not on screen.
+    pub latest_unseen: usize,
+    /// Where the feed is kept between runs; `None` keeps it in memory only.
+    pub latest_path: Option<std::path::PathBuf>,
+    /// The message an entry of the feed opened, highlighted where it is drawn.
+    pub attend: Option<String>,
     /// The startup screenshot was taken.
     pub shot_taken: bool,
 }
@@ -257,6 +351,14 @@ impl App {
             draft_dirty: None,
             load_failed: None,
             settings,
+            destination: Destination::Inbox,
+            catch_up: CatchUpView::default(),
+            assistant: AssistantView::default(),
+            summary_expanded: false,
+            latest: Vec::new(),
+            latest_unseen: 0,
+            latest_path: None,
+            attend: None,
             shot_taken: false,
         }
     }

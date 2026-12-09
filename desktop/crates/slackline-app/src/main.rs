@@ -2,6 +2,7 @@
 
 mod alerts;
 mod backend;
+mod latest;
 pub mod message;
 mod message_view;
 mod overlays;
@@ -45,12 +46,28 @@ fn main() -> iced::Result {
         None => options.appearance = settings.appearance,
     }
 
+    // The Latest feed belongs to this window and is kept between runs, unless this
+    // run is a demonstration.
+    let latest_path = match slackline_config::Paths::discover() {
+        Ok(paths) if !options.demo && paths.home.exists() => Some(paths.home.join(latest::FILE)),
+        _ => None,
+    };
+    let mut app = App::new(options.clone(), settings.clone());
+    if let Some(path) = &latest_path {
+        app.latest = latest::load(path);
+        app.latest_unseen = app.latest.len();
+    }
+    app.latest_path = latest_path;
+    let app = std::sync::Arc::new(std::sync::Mutex::new(Some(app)));
+
     iced::application(
         move || {
-            (
-                App::new(options.clone(), settings.clone()),
-                Task::done(message::Message::Connect),
-            )
+            let started = app
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .take()
+                .expect("the window is created once");
+            (started, Task::done(message::Message::Connect))
         },
         update::update,
         view::view,
@@ -120,6 +137,10 @@ fn launch(arguments: impl IntoIterator<Item = String>) -> Launch {
                     "image" => Some(state::Stage::Image),
                     "thread" => Some(state::Stage::Thread),
                     "unread" => Some(state::Stage::Unread),
+                    "summary" => Some(state::Stage::Summary),
+                    "catchup" => Some(state::Stage::CatchUp),
+                    "assistant" => Some(state::Stage::Assistant),
+                    "latest" => Some(state::Stage::Latest),
                     _ => None,
                 })
             }

@@ -67,7 +67,7 @@ pub struct SpaceFilter {
 }
 
 /// A conversation composer or one thread of a conversation.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct Position {
     pub space: Key,
     /// `None` for the conversation itself.

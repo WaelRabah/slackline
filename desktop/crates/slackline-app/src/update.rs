@@ -15,7 +15,7 @@ use slackline_protocol::{ClientCall, Event, FindResults};
 use slackline_store::Position;
 
 use crate::message::Message;
-use crate::state::{App, Filter, Focus, Overlay, Row};
+use crate::state::{App, Destination, Filter, Focus, Overlay, Row};
 
 /// Opens a link in the default browser. Only web and mail links reach here.
 fn open_link(url: &str) {
@@ -268,27 +268,47 @@ fn load_people(app: &App, account: AccountId) -> Task<Message> {
 }
 
 /// Opening a conversation marks it read; merely previewing one does not.
-fn open(app: &mut App, key: Key, deliberately: bool) -> Task<Message> {
+pub(crate) fn open(app: &mut App, key: Key, deliberately: bool) -> Task<Message> {
     if app.space(&key).is_none() {
         return Task::none();
     }
     app.selected_message = None;
     app.follow_bottom = true;
+    app.destination = Destination::Inbox;
+    app.attend = None;
     if app.selection.as_ref() != Some(&key) {
         app.thread = None;
         app.focus = Focus::Messages;
     }
     app.selection = Some(key.clone());
     let position = Position::conversation(key);
-    let loaded = app
-        .conversations
-        .get(&position)
-        .is_some_and(|conversation| !conversation.items.is_empty() || conversation.loading);
     let mut tasks = Vec::new();
-    if !loaded {
+    let conversation = app.conversations.get(&position);
+    let needs_page = conversation.is_none_or(|view| view.items.is_empty() && !view.loading);
+    let needs_summary = conversation.is_none_or(|view| !view.summary_loaded);
+    if needs_page {
         tasks.push(load(app, position.clone()));
-    } else if deliberately {
-        tasks.extend(mark_read(app, &position));
+    }
+    // The summary kept for a conversation is shown until a new one is asked for.
+    if needs_summary {
+        if let Some(view) = app.conversations.get_mut(&position) {
+            view.summary_loaded = true;
+        } else {
+            app.conversations
+                .entry(position.clone())
+                .or_default()
+                .summary_loaded = true;
+        }
+        let loaded = position.clone();
+        tasks.push(call::<Option<slackline_core::Summary>, _, _>(
+            app.backend.clone(),
+            ClientCall::Summary {
+                space: loaded.space.clone(),
+                thread: loaded.thread.clone(),
+            },
+            move |summary| Message::SummaryLoaded(loaded, summary),
+            move |error| Message::Summarized(position, Box::new(Err(error))),
+        ));
     }
     if deliberately {
         app.opened_deliberately = true;
@@ -457,7 +477,7 @@ fn selected_item(app: &App, at: usize) -> Option<Item> {
 }
 
 /// Shows a thread beside its conversation.
-fn open_thread(app: &mut App, root: String) -> Task<Message> {
+pub(crate) fn open_thread(app: &mut App, root: String) -> Task<Message> {
     let Some(space) = app.selection.clone() else {
         return Task::none();
     };
@@ -600,12 +620,28 @@ fn engine_event(app: &mut App, event: Event) -> Task<Message> {
                 },
             };
             if let Some(conversation) = app.conversations.get_mut(&position) {
-                conversation.summary = Some(summary);
                 conversation.summarizing = false;
+                crate::summary::store_summary(conversation, summary.clone());
+            }
+            // A summary written by another client of the daemon is news here too.
+            let elsewhere = app
+                .conversations
+                .get(&position)
+                .is_none_or(|view| !view.summarizing);
+            if elsewhere {
+                crate::latest::note_summary(app, Some(position), false);
             }
             Task::none()
         }
-        Event::PluginsChanged { .. } | Event::CatchUpReady { .. } => Task::none(),
+        Event::CatchUpReady {
+            summary: Some(summary),
+        } => {
+            app.catch_up.items = crate::summary::parse(&summary.body);
+            app.catch_up.summary = Some(summary);
+            Task::none()
+        }
+        Event::CatchUpReady { summary: None } => Task::none(),
+        Event::PluginsChanged { .. } => Task::none(),
     }
 }
 
@@ -638,7 +674,8 @@ fn live_item(app: &mut App, item: Item, created: bool) -> Task<Message> {
         return Task::batch(tasks);
     }
     if created && item.relevance == slackline_core::Relevance::NeedsYou && !own {
-        crate::alerts::incoming(app, &item);
+        let sounded = crate::alerts::incoming(app, &item);
+        crate::latest::note_message(app, &item, sounded);
     }
     Task::batch(tasks)
 }
@@ -756,6 +793,195 @@ fn handle(app: &mut App, message: Message) -> Task<Message> {
         }
         Message::Open(key) => open(app, key, true),
         Message::MoveSelection(steps) => move_list(app, steps),
+        Message::LatestOpen(index) => crate::latest::open(app, index),
+        Message::LatestDismiss(index) => {
+            crate::latest::take(app, index);
+            Task::none()
+        }
+        Message::LatestClear => {
+            crate::latest::clear(app);
+            Task::none()
+        }
+        Message::Destination(destination) => {
+            app.destination = destination;
+            if destination == Destination::Latest {
+                app.latest_unseen = 0;
+            }
+            let mut tasks = Vec::new();
+            match destination {
+                Destination::CatchUp => {
+                    app.overlay = Overlay::None;
+                    tasks.push(call::<Option<slackline_core::Summary>, _, _>(
+                        app.backend.clone(),
+                        ClientCall::CatchUp,
+                        Message::CatchUpLoaded,
+                        |error| {
+                            Message::Summarized(
+                                Position::conversation(Key::new(
+                                    slackline_core::AccountId::parse("slack:none").expect("valid"),
+                                    "",
+                                )),
+                                Box::new(Err(error)),
+                            )
+                        },
+                    ));
+                    tasks.push(call::<slackline_protocol::ChannelSummaries, _, _>(
+                        app.backend.clone(),
+                        ClientCall::UnreadsRun,
+                        |summaries| Message::UnreadsLoaded(Box::new(Ok(summaries))),
+                        |error| Message::UnreadsLoaded(Box::new(Err(error))),
+                    ));
+                }
+                Destination::Assistant => app.focus = Focus::Composer,
+                Destination::Latest => {}
+                Destination::Inbox => {}
+            }
+            Task::batch(tasks)
+        }
+        Message::SummaryLoaded(position, summary) => {
+            if let Some(view) = app.conversations.get_mut(&position) {
+                if let Some(summary) = summary {
+                    crate::summary::store_summary(view, summary);
+                } else {
+                    view.summary = None;
+                    view.summary_items.clear();
+                    view.summary_opening.clear();
+                }
+            }
+            Task::none()
+        }
+        Message::Summarize(position) => {
+            if let Some(view) = app.conversations.get_mut(&position) {
+                view.summarizing = true;
+            }
+            let done = position.clone();
+            let failed = position;
+            call::<slackline_core::Summary, _, _>(
+                app.backend.clone(),
+                ClientCall::Summarize {
+                    space: done.space.clone(),
+                    thread: done.thread.clone(),
+                },
+                move |summary| Message::Summarized(done, Box::new(Ok(summary))),
+                move |error| Message::Summarized(failed, Box::new(Err(error))),
+            )
+        }
+        Message::Summarized(position, result) => match *result {
+            Ok(summary) => {
+                if let Some(view) = app.conversations.get_mut(&position) {
+                    view.summarizing = false;
+                    crate::summary::store_summary(view, summary);
+                }
+                Task::none()
+            }
+            Err(error) => {
+                if let Some(view) = app.conversations.get_mut(&position) {
+                    view.summarizing = false;
+                }
+                app.say(error);
+                Task::none()
+            }
+        },
+        Message::ToggleSummary => {
+            app.summary_expanded = !app.summary_expanded;
+            Task::none()
+        }
+        Message::CatchUpLoaded(summary) => {
+            app.catch_up.items = summary
+                .as_ref()
+                .map(|summary| crate::summary::parse(&summary.body))
+                .unwrap_or_default();
+            app.catch_up.summary = summary;
+            Task::none()
+        }
+        Message::CatchUpRun => {
+            app.catch_up.running = true;
+            app.catch_up.error = None;
+            Task::batch([
+                call::<Option<slackline_core::Summary>, _, _>(
+                    app.backend.clone(),
+                    ClientCall::CatchUpRun,
+                    |summary| match summary {
+                        Some(summary) => Message::CatchUpDone(Box::new(Ok(summary))),
+                        None => Message::CatchUpDone(Box::new(Err(
+                            "The provider did not write a catch-up.".to_string(),
+                        ))),
+                    },
+                    |error| Message::CatchUpDone(Box::new(Err(error))),
+                ),
+                call::<slackline_protocol::ChannelSummaries, _, _>(
+                    app.backend.clone(),
+                    ClientCall::UnreadsRun,
+                    |summaries| Message::UnreadsLoaded(Box::new(Ok(summaries))),
+                    |error| Message::UnreadsLoaded(Box::new(Err(error))),
+                ),
+            ])
+        }
+        Message::CatchUpDone(result) => match *result {
+            Ok(summary) => {
+                app.catch_up.running = false;
+                app.catch_up.error = None;
+                app.catch_up.items = crate::summary::parse(&summary.body);
+                app.catch_up.summary = Some(summary);
+                Task::none()
+            }
+            Err(error) => {
+                app.catch_up.running = false;
+                app.catch_up.error = Some(error);
+                Task::none()
+            }
+        },
+        Message::UnreadsLoaded(result) => match *result {
+            Ok(summaries) => {
+                app.catch_up.channels = summaries
+                    .channels
+                    .into_iter()
+                    .map(|channel| crate::state::ChannelBlock {
+                        space: channel.space,
+                        bucket: channel.bucket,
+                        items: crate::summary::parse(&channel.body),
+                    })
+                    .collect();
+                Task::none()
+            }
+            // The blocks are a nicety on top of the catch-up; the reason is on record.
+            // The blocks are a nicety on top of the catch-up; the reason goes to the log.
+            Err(error) => {
+                slackline_logging::warn("ai", format!("no conversation summaries: {error}"));
+                Task::none()
+            }
+        },
+        Message::AssistantTyped(question) => {
+            app.assistant.question = question;
+            Task::none()
+        }
+        Message::AssistantAsk => {
+            let question = app.assistant.question.trim().to_string();
+            if question.is_empty() || app.assistant.thinking {
+                return Task::none();
+            }
+            app.assistant.thinking = true;
+            app.assistant.error = None;
+            call::<slackline_protocol::AssistantReply, _, _>(
+                app.backend.clone(),
+                ClientCall::Assistant { question },
+                |reply| Message::AssistantAnswered(Box::new(Ok(reply))),
+                |error| Message::AssistantAnswered(Box::new(Err(error))),
+            )
+        }
+        Message::AssistantAnswered(result) => match *result {
+            Ok(reply) => {
+                app.assistant.thinking = false;
+                app.assistant.items = crate::summary::parse(&reply.body);
+                app.assistant.answer = Some(reply);
+                Task::none()
+            }
+            Err(error) => {
+                app.assistant.thinking = false;
+                app.assistant.error = Some(error);
+                Task::none()
+            }
+        },
         Message::CloseOverlay => {
             app.overlay = Overlay::None;
             widget_unfocus()
@@ -1298,10 +1524,217 @@ mod stage {
                     return open_thread(app, root);
                 }
             }
+            Stage::Summary => {
+                if let Some(summary) = sample_summary(false) {
+                    app.summary_expanded = false;
+                    if let Some(view) = app
+                        .position()
+                        .and_then(|position| app.conversations.get_mut(&position))
+                    {
+                        crate::summary::store_summary(view, summary);
+                    }
+                }
+            }
+            Stage::CatchUp => {
+                app.destination = Destination::CatchUp;
+                if let Some(summary) = sample_summary(true) {
+                    app.catch_up.items = crate::summary::parse(&summary.body);
+                    app.catch_up.summary = Some(summary);
+                    app.catch_up.channels = sample_channels(app);
+                }
+            }
+            Stage::Latest => {
+                app.destination = Destination::Latest;
+                app.latest_path = None;
+                let now = chrono::Utc::now();
+                for (minutes, label, text, kind) in [
+                    (
+                        4,
+                        "#engineering · Alice Chen",
+                        "Can you review !412 before the merge window? It touches the config loader.",
+                        "Message",
+                    ),
+                    (
+                        12,
+                        "#release-planning · Priya Nair",
+                        "I moved <@you> to the Friday train, shout if that is wrong.",
+                        "Message",
+                    ),
+                    (
+                        26,
+                        "Alice Chen",
+                        "Do you have fifteen minutes for the launch checklist?",
+                        "Message",
+                    ),
+                    (95, "#catch-up", "", "Summary"),
+                ] {
+                    app.latest.push(crate::state::LatestEntry {
+                        key: format!("demo-{minutes}"),
+                        at: now - chrono::Duration::minutes(minutes),
+                        kind: kind.to_string(),
+                        source: if kind == "Summary" {
+                            "AI catch-up ready".to_string()
+                        } else {
+                            "Incoming message".to_string()
+                        },
+                        sound: minutes < 30,
+                        label: label.to_string(),
+                        text: text.to_string(),
+                        target: crate::state::LatestTarget::CatchUp,
+                    });
+                }
+            }
+            Stage::Assistant => {
+                app.destination = Destination::Assistant;
+                app.assistant.question = "What was decided about the release?".to_string();
+                app.assistant.items = crate::summary::parse(SAMPLE_ANSWER);
+                app.assistant.answer = Some(slackline_protocol::AssistantReply {
+                    body: SAMPLE_ANSWER.to_string(),
+                    conversations: app
+                        .spaces
+                        .iter()
+                        .filter(|space| space.key.id == "CRELEASE")
+                        .map(|space| space.key.clone())
+                        .collect(),
+                    partial: false,
+                });
+            }
             Stage::Unread => {
                 app.filter = Filter::Unread;
             }
         }
         Task::none()
+    }
+}
+
+/// A Markdown line as plain text: `[name](address)` becomes `name`.
+fn strip_links(line: &str) -> String {
+    let mut plain = String::with_capacity(line.len());
+    let mut rest = line;
+    while let Some(start) = rest.find('[') {
+        let Some(end) = rest[start..].find("](").map(|at| start + at) else {
+            break;
+        };
+        let Some(close) = rest[end + 2..].find(')').map(|at| end + 2 + at) else {
+            break;
+        };
+        plain.push_str(&rest[..start]);
+        plain.push_str(&rest[start + 1..end]);
+        rest = &rest[close + 1..];
+    }
+    plain.push_str(rest);
+    plain.replace("**", "").replace('`', "")
+}
+
+/// The first section of a summary as one line, for the folded card. The title
+/// heading above it is left out.
+pub(crate) fn summary_opening(body: &str) -> String {
+    let lines: Vec<&str> = body.lines().collect();
+    let mut section: Vec<&str> = lines
+        .iter()
+        .skip_while(|line| !line.starts_with("## "))
+        .skip(1)
+        .take_while(|line| !line.starts_with("## "))
+        .copied()
+        .collect();
+    // A summary written without headings is shown from its first line.
+    if section.is_empty() {
+        section = lines
+            .iter()
+            .skip_while(|line| line.trim().is_empty() || line.starts_with("# "))
+            .take_while(|line| !line.starts_with("## "))
+            .copied()
+            .collect();
+    }
+    let mut plain = String::new();
+    for line in section {
+        let line = strip_links(line.trim_start_matches(['#', '-', '*', ' ']).trim());
+        if line.is_empty() {
+            continue;
+        }
+        if !plain.is_empty() {
+            plain.push(' ');
+        }
+        plain.push_str(&line);
+    }
+    slackline_core::truncate(&plain, 280)
+}
+const SAMPLE_ANSWER: &str = "The **release date moved to Friday**.\n\n## What the conversations show\n\n- Priya set the train in *#release-planning*: feature freeze on 10 December and general availability on 16 December. [Source](https://acme.slack.com/archives/CRELEASE)\n- Alice asked for comments on the draft release notes.\n- Bob shared the error budget chart for the sprint.\n\n## What is not settled\n\nNobody has said who owns the `rollout plan` update. You wrote that you would do it tomorrow morning.";
+
+/// A conversation's summary for the staged capture.
+fn sample_summary(catch_up: bool) -> Option<slackline_core::Summary> {
+    let body = if catch_up {
+        "## What you missed\n\n- **#engineering**: Alice asked you to review `!412` before the merge. [Source](https://acme.slack.com/archives/CENGINEERING)\n- **Alice Chen** wrote to you about the launch checklist.\n\n## Top to-dos\n\n- Review `!412` in #engineering.\n\n## Updates and decisions\n\n- The build image upgrade happens tonight; one red build is expected around nine.\n\n## Messages waiting for your reply\n\n- Alice asked whether you have fifteen minutes this afternoon."
+    } else {
+        "## What's happening\n\nBob organised a coffee run and Priya asked for a flat white. Alice warned that the office is cold. [Source](https://acme.slack.com/archives/CGENERAL)\n\n## Decisions and blockers\n\nStandup stays in the usual room.\n\n## What's next\n\n- Standup at five past.\n- No owner yet for the retro notes."
+    };
+    Some(slackline_core::Summary {
+        kind: if catch_up {
+            slackline_core::SummaryKind::CatchUp
+        } else {
+            slackline_core::SummaryKind::Conversation
+        },
+        generated_at: chrono::Local::now().into(),
+        body: body.to_string(),
+        partial: catch_up,
+        through: None,
+        model: Some("chat".to_string()),
+    })
+}
+
+fn sample_channels(app: &App) -> Vec<crate::state::ChannelBlock> {
+    let mut blocks = Vec::new();
+    for (title, bucket, body) in [
+        (
+            "#engineering",
+            "To reply",
+            "Alice asked you to review `!412` when you have a minute.",
+        ),
+        (
+            "Alice Chen",
+            "To reply",
+            "She wants fifteen minutes about the launch checklist.",
+        ),
+        (
+            "#alerts",
+            "Decisions and updates",
+            "API latency was above 800 ms for ten minutes; the incident page has details.",
+        ),
+        (
+            "#general",
+            "FYI",
+            "Standup is in the usual room, five past.",
+        ),
+    ] {
+        if let Some(space) = app.spaces.iter().find(|space| space.title == title) {
+            blocks.push(crate::state::ChannelBlock {
+                space: space.key.clone(),
+                bucket: bucket.to_string(),
+                items: crate::summary::parse(body),
+            });
+        }
+    }
+    blocks
+}
+
+#[cfg(test)]
+mod tests {
+    use super::summary_opening;
+
+    #[test]
+    fn the_folded_summary_leaves_out_its_headings() {
+        let body = "# Catch-up\n\n## What's happening\nThing one.\n- Thing two.\n\n## Next\nLater.";
+        assert_eq!(summary_opening(body), "Thing one. Thing two.");
+        let leading = "## What's happening\nAlpha.\nBeta.\n## Next\nLater.";
+        assert_eq!(summary_opening(leading), "Alpha. Beta.");
+        // A summary without headings is shown from its first line.
+        assert_eq!(summary_opening("Just text.\nMore."), "Just text. More.");
+        // Links and emphasis show as their text.
+        let linked =
+            "## What's happening\nSee [the plan](https://acme.test/plan) and `!412`, **today**.";
+        assert_eq!(summary_opening(linked), "See the plan and !412, today.");
+        assert_eq!(summary_opening(""), "");
+        let long = format!("## Section\n{}", "word ".repeat(200));
+        assert_eq!(summary_opening(&long).chars().count(), 280);
     }
 }

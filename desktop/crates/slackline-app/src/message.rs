@@ -71,6 +71,23 @@ pub enum Message {
     PaletteMove(i32),
     PaletteChoose(usize),
 
+    /// The Latest feed.
+    LatestOpen(usize),
+    LatestDismiss(usize),
+    LatestClear,
+    /// Summaries and the assistant.
+    Destination(crate::state::Destination),
+    SummaryLoaded(Position, Option<slackline_core::Summary>),
+    Summarize(Position),
+    Summarized(Position, Box<Result<slackline_core::Summary, String>>),
+    ToggleSummary,
+    CatchUpLoaded(Option<slackline_core::Summary>),
+    CatchUpRun,
+    CatchUpDone(Box<Result<slackline_core::Summary, String>>),
+    UnreadsLoaded(Box<Result<slackline_protocol::ChannelSummaries, String>>),
+    AssistantTyped(String),
+    AssistantAsk,
+    AssistantAnswered(Box<Result<slackline_protocol::AssistantReply, String>>),
     /// Settings.
     SettingsOpen,
     SettingsAccent(Accent),
