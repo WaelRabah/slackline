@@ -211,6 +211,10 @@ go test -race ./...
 go vet ./...
 ```
 
+A Rust desktop client is being built in [`desktop/`](desktop/README.md), as a daemon
+with multiple clients. See the [plan](docs/desktop-rust-plan.md). It shares
+`~/.config/slackline` and `~/.slackline` with this client.
+
 Tests use local HTTP fixtures and the demo backend, including session cookie transport, redirect rejection, pagination, redaction, config permissions, stale history responses, and draft retention. They do not contact Slack or post real messages.
 
 Browser integration tests use synthetic Slack pages, redirects, and an HttpOnly cookie in a real headless browser; fixture requests never reach Slack. With Go and a Chrome-compatible browser installed, run `go test -tags browser ./internal/auth`. On this Apple Silicon Mac without Go, cross-build and run them:

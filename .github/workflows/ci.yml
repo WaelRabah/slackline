@@ -41,3 +41,20 @@ jobs:
           go build -trimpath -o bin/slackline ./cmd/slackline
           ./bin/slackline --version
           ./bin/slackline --help
+
+  rust:
+    name: Rust desktop workspace
+    runs-on: macos-15
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: desktop
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # The runner's preinstalled stable toolchain builds the workspace.
+      - name: Check formatting
+        run: cargo fmt --all --check
+      - name: Lint
+        run: cargo clippy --workspace --all-targets -- -D warnings
+      - name: Test
+        run: cargo test --workspace

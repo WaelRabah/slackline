@@ -1,0 +1,49 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+license = "Apache-2.0"
+repository = "https://github.com/WaelRabah/slackline"
+publish = false
+
+[workspace.dependencies]
+slackline-config = { path = "crates/slackline-config" }
+slackline-core = { path = "crates/slackline-core" }
+slackline-logging = { path = "crates/slackline-logging" }
+slackline-protocol = { path = "crates/slackline-protocol" }
+slackline-secrets = { path = "crates/slackline-secrets" }
+slackline-daemon = { path = "crates/slackline-daemon" }
+slackline-cli = { path = "crates/slackline-cli" }
+slackline-slack = { path = "crates/slackline-slack" }
+slackline-store = { path = "crates/slackline-store" }
+
+chrono = { version = "0.4", default-features = false, features = ["clock", "std", "serde"] }
+regex = "1"
+rusqlite = { version = "0.43", features = ["bundled"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tempfile = "3"
+thiserror = "2"
+clap = { version = "4", features = ["derive"] }
+rpassword = "7"
+toml = "1"
+zeroize = "1"
+
+# macOS 27.0.1 (26A434) is the oldest supported system.
+[workspace.metadata]
+minimum_macos = "27.0.1"
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = true

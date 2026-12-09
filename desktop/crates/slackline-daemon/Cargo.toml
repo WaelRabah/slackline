@@ -1,0 +1,31 @@
+[package]
+name = "slackline-daemon"
+description = "The daemon: sources, the engine, and the socket for clients"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+async-trait = "0.1"
+chrono.workspace = true
+fuzzy-matcher = "0.3"
+serde.workspace = true
+serde_json.workspace = true
+slackline-config.workspace = true
+slackline-core.workspace = true
+slackline-logging.workspace = true
+slackline-protocol.workspace = true
+slackline-secrets.workspace = true
+slackline-slack.workspace = true
+slackline-store.workspace = true
+thiserror.workspace = true
+tokio = { version = "1", features = ["io-util", "macros", "net", "rt-multi-thread", "sync", "time"] }
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

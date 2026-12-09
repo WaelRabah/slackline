@@ -1,0 +1,21 @@
+[package]
+name = "slackline-protocol"
+description = "Wire types for the client socket and for plugin processes"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+slackline-core.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+chrono.workspace = true
+
+[lints]
+workspace = true

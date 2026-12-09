@@ -51,3 +51,6 @@ state-*.json
 # Python installer checks
 __pycache__/
 *.py[cod]
+
+# Rust desktop workspace
+desktop/target/

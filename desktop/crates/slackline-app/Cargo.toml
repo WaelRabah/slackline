@@ -1,0 +1,19 @@
+[package]
+name = "slackline-app"
+description = "The Slackline desktop window"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "slackline-app"
+path = "src/main.rs"
+
+[dependencies]
+iced = { version = "0.14", features = ["image", "svg", "tokio", "advanced", "lazy"] }
+
+[lints]
+workspace = true
