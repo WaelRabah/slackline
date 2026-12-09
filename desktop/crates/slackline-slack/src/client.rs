@@ -148,6 +148,55 @@ impl SlackClient {
     }
 
     /// Follows a cursor until it ends, collecting `list` from every page.
+    /// Downloads a file or preview from Slack's own file hosts, with the session.
+    ///
+    /// Anything on another host is refused, so the cookie never travels elsewhere.
+    pub async fn fetch(&self, url: &str) -> Result<(Vec<u8>, Option<String>), SlackError> {
+        if !is_file_host(url) {
+            return Err(SlackError::NotAFileHost);
+        }
+        let request = self
+            .http
+            .get(url)
+            .header(USER_AGENT, USER_AGENT_VALUE)
+            .header(COOKIE, self.session.cookie_header().as_str());
+        let response = tokio::time::timeout(TIMEOUT, request.send()).await;
+        let response = match response {
+            Ok(Ok(response)) => response,
+            Ok(Err(_)) => return Err(SlackError::Transport),
+            Err(_) => return Err(SlackError::Timeout),
+        };
+        let status = response.status().as_u16();
+        if status != 200 {
+            return Err(SlackError::Http {
+                method: "file".to_string(),
+                status,
+            });
+        }
+        let mime = response
+            .headers()
+            .get(reqwest::header::CONTENT_TYPE)
+            .and_then(|value| value.to_str().ok())
+            .map(|value| {
+                value
+                    .split(';')
+                    .next()
+                    .unwrap_or_default()
+                    .trim()
+                    .to_string()
+            });
+        let mut stream = response.bytes_stream();
+        let mut body = Vec::new();
+        while let Some(chunk) = stream.next().await {
+            let chunk = chunk.map_err(|_| SlackError::Transport)?;
+            if body.len() + chunk.len() > crate::MAX_DOWNLOAD_BYTES {
+                return Err(SlackError::TooLarge);
+            }
+            body.extend_from_slice(&chunk);
+        }
+        Ok((body, mime.filter(|mime| !mime.is_empty())))
+    }
+
     async fn paged(
         &self,
         method: &str,
@@ -485,6 +534,26 @@ async fn read_json(response: reqwest::Response) -> Result<serde_json::Value, Sla
     serde_json::from_slice(&body).map_err(|_| SlackError::Decode)
 }
 
+/// Only Slack's private file hosts: never the public emoji CDN, never a third party.
+fn is_file_host(url: &str) -> bool {
+    let Some((scheme, rest)) = url.split_once("://") else {
+        return false;
+    };
+    if scheme != "https" || rest.contains(['@', '#']) {
+        return false;
+    }
+    let Some(host) = rest.split(['/', '?']).next() else {
+        return false;
+    };
+    let host = host
+        .rsplit_once(':')
+        .map_or(host, |(host, _)| host)
+        .to_ascii_lowercase();
+    // The public CDN (slack-edge.com) serves custom emoji to everyone and is
+    // deliberately not on this list.
+    host == "files.slack.com" || host.ends_with(".slack-files.com")
+}
+
 fn form_encode(value: &str) -> String {
     let mut out = String::with_capacity(value.len());
     for byte in value.bytes() {
@@ -704,6 +773,30 @@ mod tests {
             started.elapsed()
         );
         assert!(client.cooldown_left().is_zero());
+    }
+
+    #[test]
+    fn only_slack_file_hosts_receive_the_cookie() {
+        for good in [
+            "https://files.slack.com/files-pri/T1-F1/shot.png",
+            "https://files.slack.com/files-tmb/T1-F1/shot_360.png",
+            "https://uploads.slack-files.com/a.png",
+        ] {
+            assert!(is_file_host(good), "{good}");
+        }
+        for bad in [
+            "http://files.slack.com/a.png",
+            "https://emoji.slack-edge.com/a.png",
+            "https://slack-edge.com/a.png",
+            "https://slack.com/archives/C1/p1",
+            "https://evil.test/a.png",
+            "https://files.slack.com.evil.test/a.png",
+            "https://user@files.slack.com/a.png",
+            "https://img.example.test/x.png",
+            "files.slack.com/a.png",
+        ] {
+            assert!(!is_file_host(bad), "{bad}");
+        }
     }
 
     #[test]

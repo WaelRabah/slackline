@@ -10,8 +10,9 @@ pub mod client;
 pub mod plugin;
 
 pub use client::{
-    Ack, CLIENT_PROTOCOL, ClientCall, Connection, Event, FindResults, History, People, Pong,
-    Request, RequestId, Response, RpcError, SearchResults, SessionInfo, Spaces, ThreadsPage,
+    Ack, CLIENT_PROTOCOL, ClientCall, Connection, Draft, Event, Fetched, FindResults, History,
+    People, Pong, Request, RequestId, Response, RpcError, SearchResults, SessionInfo, Spaces,
+    ThreadsPage,
 };
 pub use plugin::{DaemonMessage, PLUGIN_PROTOCOL, PluginLevel, PluginMessage, Settings};
 

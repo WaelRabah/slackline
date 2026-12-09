@@ -538,19 +538,69 @@ fn emoji_base(name: &str, names: &Names) -> String {
                 None => return original,
             },
             None => {
-                if let Some(emoji) = emojis::get_by_shortcode(&current) {
-                    return emoji.as_str().to_string();
+                if let Some(emoji) = shortcode(&current) {
+                    return presented(emoji);
                 }
                 // Slack writes :flag-us:; Unicode tables use :us:.
                 return current
                     .strip_prefix("flag-")
                     .and_then(emojis::get_by_shortcode)
-                    .map(|emoji| emoji.as_str().to_string())
+                    .map(|emoji| presented(emoji.as_str()))
                     .unwrap_or(original);
             }
         }
     }
     original
+}
+
+/// Slack names the emoji table does not list under any of its shortcodes.
+const SLACK_ALIASES: &[(&str, &str)] = &[
+    ("mind_blown", "exploding_head"),
+    ("medal", "medal_sports"),
+    ("clock", "clock3"),
+];
+
+/// An emoji followed by the selector that asks for its picture form.
+///
+/// Older symbols such as a hot beverage also exist as plain text, and a text font
+/// would show that form. Emoji from the newer blocks have no text form.
+fn presented(emoji: &str) -> String {
+    let text_form = emoji.chars().all(|c| (c as u32) < 0x1_F000) && !emoji.contains('\u{FE0F}');
+    if text_form {
+        format!("{emoji}\u{FE0F}")
+    } else {
+        emoji.to_string()
+    }
+}
+
+/// Looks a name up among every name an emoji goes by, not only its first one.
+///
+/// Slack's names often differ from the standard one: `coffee` for the hot beverage,
+/// `tada` for the party popper. The emoji table lists those as further shortcodes.
+/// A few it misses are in [`SLACK_ALIASES`].
+fn shortcode(name: &str) -> Option<&'static str> {
+    static NAMES: std::sync::LazyLock<HashMap<String, &'static str>> =
+        std::sync::LazyLock::new(|| {
+            let mut names: HashMap<String, &'static str> = HashMap::new();
+            // An emoji's own shortcode wins: a later emoji listing the same further
+            // shortcode must not take the name over.
+            for emoji in emojis::iter() {
+                if let Some(primary) = emoji.shortcode() {
+                    names.insert(primary.to_string(), emoji.as_str());
+                }
+            }
+            for emoji in emojis::iter() {
+                for code in emoji.shortcodes() {
+                    names.entry(code.to_string()).or_insert(emoji.as_str());
+                }
+            }
+            names
+        });
+    let name = SLACK_ALIASES
+        .iter()
+        .find(|(slack, _)| *slack == name)
+        .map_or(name, |(_, standard)| *standard);
+    NAMES.get(name).copied()
 }
 
 #[cfg(test)]
@@ -699,6 +749,40 @@ mod tests {
         };
         assert_eq!(emojify(":smile:", &custom), ":smile:");
         assert_eq!(emojify("no emoji here", &names()), "no emoji here");
+    }
+
+    #[test]
+    fn slack_names_find_their_emoji() {
+        let empty = Names::default();
+        // Slack's names for emoji whose standard names differ.
+        for (slack, glyph) in [
+            ("coffee", "☕"),
+            ("tada", "🎉"),
+            ("pray", "🙏"),
+            ("sob", "😭"),
+            ("clap", "👏"),
+            ("raised_hands", "🙌"),
+            ("bulb", "💡"),
+            ("100", "💯"),
+            ("boom", "💥"),
+            ("sunglasses", "😎"),
+            ("+1", "👍"),
+            ("-1", "👎"),
+            ("thinking", "🤔"),
+            ("mind_blown", "🤯"),
+            ("scream", "😱"),
+            ("handshake", "🤝"),
+            ("x", "❌"),
+            ("white_check_mark", "✅"),
+            ("rocket", "🚀"),
+            ("medal", "🏅"),
+        ] {
+            let found = emoji_base(slack, &empty).replace('\u{FE0F}', "");
+            assert_eq!(found, glyph, "Slack {slack}");
+        }
+        // Symbols with a text form ask for the picture form explicitly.
+        assert!(plain("a :coffee: b").contains("\u{2615}\u{FE0F}"));
+        assert!(plain(":clock:").contains('\u{1F552}'));
     }
 
     #[test]

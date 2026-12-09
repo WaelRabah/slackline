@@ -31,6 +31,9 @@ pub use translate::{
 /// The largest Slack response read.
 pub const MAX_RESPONSE_BYTES: usize = 16 << 20;
 
+/// The largest file downloaded for a preview.
+pub const MAX_DOWNLOAD_BYTES: usize = 8 << 20;
+
 /// Something went wrong talking to Slack. Every message is safe to show and to log.
 #[derive(Debug, Clone, thiserror::Error)]
 pub enum SlackError {
@@ -60,6 +63,8 @@ pub enum SlackError {
     Reconnect,
     #[error("message is empty")]
     EmptyMessage,
+    #[error("files can only be fetched from Slack's own file hosts")]
+    NotAFileHost,
 }
 
 impl SlackError {

@@ -8,8 +8,8 @@ use fuzzy_matcher::skim::SkimMatcherV2;
 use serde::Serialize;
 use slackline_core::{Space, Unread};
 use slackline_protocol::{
-    Ack, CLIENT_PROTOCOL, ClientCall, Event, FindResults, People, Pong, RpcError, SearchResults,
-    SessionInfo, Spaces, ThreadsPage,
+    Ack, CLIENT_PROTOCOL, ClientCall, Draft, Event, Fetched, FindResults, People, Pong, RpcError,
+    SearchResults, SessionInfo, Spaces, ThreadsPage,
 };
 use slackline_store::{Position, SpaceFilter};
 
@@ -144,6 +144,62 @@ impl Engine {
                     .await
                     .map_err(store_rpc)?;
                 ok(stored)
+            }
+
+            ClientCall::DraftSave {
+                space,
+                thread,
+                text,
+            } => {
+                let text = text.chars().take(MAX_MESSAGE_CHARS).collect::<String>();
+                let draft = slackline_core::Draft {
+                    space,
+                    thread,
+                    text,
+                    updated_at: Utc::now(),
+                };
+                self.read(move |store| store.save_draft(&draft))
+                    .await
+                    .map_err(store_rpc)?;
+                ok(Ack::YES)
+            }
+
+            ClientCall::DraftGet { space, thread } => {
+                let position = Position::new(space, thread);
+                let draft = self
+                    .read(move |store| store.draft(&position))
+                    .await
+                    .map_err(store_rpc)?;
+                ok(Draft {
+                    text: draft.map(|draft| draft.text).unwrap_or_default(),
+                })
+            }
+
+            ClientCall::Fetch { url } => {
+                let runtime = self.runtimes().await.into_iter().next().ok_or_else(|| {
+                    RpcError::new(RpcError::NOT_SIGNED_IN, "no workspace is signed in")
+                })?;
+                // The source decides which hosts it will fetch from with its session.
+                let data = runtime.source.fetch(&url).await.map_err(source_rpc)?;
+                let mime = slackline_core::sniff_image(&data).map(str::to_string);
+                ok(Fetched { url, mime, data })
+            }
+
+            ClientCall::OpenDirect { person } => {
+                let runtime = self.runtime_for(&person).await?;
+                let space = runtime
+                    .source
+                    .open_direct(&person)
+                    .await
+                    .map_err(source_rpc)?;
+                let copy = space.clone();
+                self.read(move |store| store.put_spaces(&[copy], Utc::now()))
+                    .await
+                    .map_err(store_rpc)?;
+                self.push(Event::SpaceUpdated {
+                    space: space.clone(),
+                });
+                ok(space)
             }
 
             ClientCall::MarkRead {

@@ -355,6 +355,11 @@ impl Source for SlackSource {
         Ok(self.reactions_of(reactions))
     }
 
+    async fn fetch(&self, url: &str) -> Result<Vec<u8>, SourceError> {
+        let (bytes, _mime) = self.client.fetch(url).await.map_err(Self::from)?;
+        Ok(bytes)
+    }
+
     async fn mark_read(&self, position: &Position, item: &str) -> Result<(), SourceError> {
         let result = match &position.thread {
             None => self.client.mark(&position.space.id, item).await,

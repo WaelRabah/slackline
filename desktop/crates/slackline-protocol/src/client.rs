@@ -62,6 +62,23 @@ pub enum ClientCall {
         thread: Option<String>,
         text: String,
     },
+    /// Saves what the user is still writing. Empty text removes the draft.
+    DraftSave {
+        space: Key,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        thread: Option<String>,
+        text: String,
+    },
+    /// Reads a draft back; the text is empty when there is none.
+    DraftGet {
+        space: Key,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        thread: Option<String>,
+    },
+    /// Downloads a file preview through the daemon, which owns the session.
+    Fetch { url: String },
+    /// Opens, or finds, the direct conversation with a person.
+    OpenDirect { person: Key },
     /// Reports items read, up to and including `item`.
     MarkRead {
         space: Key,
@@ -247,6 +264,20 @@ pub struct SearchResults {
     pub truncated: bool,
 }
 
+/// Answers [`ClientCall::Fetch`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Fetched {
+    pub url: String,
+    pub mime: Option<String>,
+    pub data: Vec<u8>,
+}
+
+/// Answers [`ClientCall::DraftGet`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Draft {
+    pub text: String,
+}
+
 /// Answers a request that only needed an acknowledgement.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Ack {
@@ -408,6 +439,21 @@ mod tests {
                 space: key.clone(),
                 thread: Some("1700000000.1".into()),
                 text: "hello".into(),
+            },
+            ClientCall::DraftSave {
+                space: key.clone(),
+                thread: Some("1700000000.1".into()),
+                text: "half written".into(),
+            },
+            ClientCall::DraftGet {
+                space: key.clone(),
+                thread: None,
+            },
+            ClientCall::Fetch {
+                url: "https://files.slack.com/files-tmb/T1/shot_360.png".into(),
+            },
+            ClientCall::OpenDirect {
+                person: key.clone(),
             },
             ClientCall::MarkRead {
                 space: key.clone(),
