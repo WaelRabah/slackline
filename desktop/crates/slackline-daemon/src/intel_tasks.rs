@@ -199,7 +199,7 @@ impl Engine {
     /// Writes the day's catch-up once, after [`CATCH_UP_HOUR`]; a failure waits before
     /// trying again.
     pub async fn catch_up_if_due(&self) {
-        let now = Local::now();
+        let now = self.now();
         self.catch_up_if_due_at(now).await;
     }
 

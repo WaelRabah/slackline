@@ -108,6 +108,9 @@ pub struct Engine {
     /// The shared `config.toml`, for the AI provider.
     pub(super) config_path: Option<std::path::PathBuf>,
     read_debounce: Duration,
+    /// The scheduler's time. Tests hold it still, so the background schedule and
+    /// the time a test names cannot both ask for a catch-up.
+    clock: std::sync::Arc<dyn Fn() -> chrono::DateTime<chrono::Local> + Send + Sync>,
 }
 
 impl Engine {
@@ -124,6 +127,7 @@ impl Engine {
             version,
             config_path: None,
             read_debounce: READ_DEBOUNCE,
+            clock: std::sync::Arc::new(chrono::Local::now),
         }
     }
 
@@ -135,6 +139,21 @@ impl Engine {
 
     pub(super) fn read_debounce(&self) -> Duration {
         self.read_debounce
+    }
+
+    /// Keeps the scheduler at one time, so that only [`Self::catch_up_if_due_at`]
+    /// decides when the day's catch-up is written.
+    pub fn with_clock(
+        mut self,
+        clock: impl Fn() -> chrono::DateTime<chrono::Local> + Send + Sync + 'static,
+    ) -> Self {
+        self.clock = std::sync::Arc::new(clock);
+        self
+    }
+
+    /// The scheduler's time.
+    pub(super) fn now(&self) -> chrono::DateTime<chrono::Local> {
+        (self.clock)()
     }
 
     pub fn version(&self) -> &'static str {

@@ -941,10 +941,20 @@ fn recent(id: &str, space: &str, minutes_ago: i64, author: &str, body: RichText)
 
 /// A local time on a fixed day, for the schedule.
 fn local_time(hour: u32, minute: u32) -> chrono::DateTime<chrono::Local> {
+    time(2031, 6, 15, hour, minute)
+}
+
+fn time(
+    year: i32,
+    month: u32,
+    day: u32,
+    hour: u32,
+    minute: u32,
+) -> chrono::DateTime<chrono::Local> {
     use chrono::TimeZone;
     chrono::Local
         .from_local_datetime(
-            &chrono::NaiveDate::from_ymd_opt(2026, 12, 9)
+            &chrono::NaiveDate::from_ymd_opt(year, month, day)
                 .unwrap()
                 .and_hms_opt(hour, minute, 0)
                 .unwrap(),
@@ -1046,7 +1056,11 @@ async fn engine_with_ai(fake: Arc<Fake>, base: &str) -> (Arc<Engine>, tempfile::
     .unwrap();
     let engine = Arc::new(
         Engine::with_version(share(Store::open_memory().unwrap()), "test")
-            .with_config_path(config.into()),
+            .with_config_path(config.into())
+            // The background schedule stays before the hour, so the tests that
+            // name a time are the only ones to write a catch-up, whatever the
+            // clock of the machine says.
+            .with_clock(|| time(2031, 6, 15, 0, 0)),
     );
     engine
         .add_source(Arc::clone(&fake) as Arc<dyn slackline_daemon::Source>)
